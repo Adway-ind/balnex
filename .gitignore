@@ -1,0 +1,40 @@
+# Passwords, keys and other private settings. Never add these to Git.
+.env
+.env.*
+!.env.example
+client_secret*.json
+*service-account*.json
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Database backups can contain customer data. Updates in migrations are code.
+*.sql
+!/server/migrations/*.sql
+*.sql.gz
+*.dump
+/backups/
+/staging/
+
+# Installed packages and built files
+node_modules/
+dist/
+build/
+coverage/
+
+# Archives, old copies, logs and local files
+*.backup
+*.bak
+*.zip
+*.7z
+*.rar
+*.log
+.claude/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

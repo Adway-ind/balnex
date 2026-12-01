@@ -1,0 +1,154 @@
+@import url("https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&display=swap");
+@import "tailwindcss";
+
+@theme static {
+  --font-sans: "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif;
+
+  --color-brand-50: #eff8fa;
+  --color-brand-100: #d8edf1;
+  --color-brand-200: #b3dce4;
+  --color-brand-300: #80c2d0;
+  --color-brand-400: #469fb3;
+  --color-brand-500: #268398;
+  --color-brand-600: #176a7e;
+  --color-brand-700: #155668;
+  --color-brand-800: #164756;
+  --color-brand-900: #143c49;
+  --color-brand-950: #0a2631;
+
+  --color-marigold-300: #ffd06b;
+  --color-marigold-400: #f8b62d;
+  --color-marigold-500: #e29a0c;
+
+  /* One color for each plan. */
+  --color-plan-basic: #176a7e;
+  --color-plan-basic-dark: #155668;
+  --color-plan-basic-soft: #e6f4f7;
+  --color-plan-pro: #6b3fc4;
+  --color-plan-pro-dark: #5730a6;
+  --color-plan-pro-soft: #f1ecfb;
+  --color-plan-premium: #8a5a00;
+  --color-plan-premium-dark: #6f4800;
+  --color-plan-premium-soft: #fff3d6;
+
+  --color-chart-billed: #0086a3;
+  --color-chart-received: #c97a00;
+
+  /* Secondary text must stay readable on white. */
+  --color-slate-400: #66758a;
+
+  /* Easier to read at a shop counter. */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.4;
+
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
+  --radius-3xl: 1rem;
+}
+
+/* Existing pages used four different brand colors. Use one everywhere. */
+@theme inline static {
+  --color-indigo-50: var(--color-brand-50);
+  --color-indigo-100: var(--color-brand-100);
+  --color-indigo-200: var(--color-brand-200);
+  --color-indigo-300: var(--color-brand-300);
+  --color-indigo-400: var(--color-brand-400);
+  --color-indigo-500: var(--color-brand-500);
+  --color-indigo-600: var(--color-brand-600);
+  --color-indigo-700: var(--color-brand-700);
+  --color-indigo-800: var(--color-brand-800);
+  --color-indigo-900: var(--color-brand-900);
+  --color-indigo-950: var(--color-brand-950);
+
+  --color-violet-50: var(--color-brand-50);
+  --color-violet-100: var(--color-brand-100);
+  --color-violet-200: var(--color-brand-200);
+  --color-violet-300: var(--color-brand-300);
+  --color-violet-400: var(--color-brand-400);
+  --color-violet-500: var(--color-brand-500);
+  --color-violet-600: var(--color-brand-600);
+  --color-violet-700: var(--color-brand-700);
+  --color-violet-800: var(--color-brand-800);
+  --color-violet-900: var(--color-brand-900);
+  --color-violet-950: var(--color-brand-950);
+
+  --color-purple-50: var(--color-brand-50);
+  --color-purple-100: var(--color-brand-100);
+  --color-purple-200: var(--color-brand-200);
+  --color-purple-300: var(--color-brand-300);
+  --color-purple-400: var(--color-brand-400);
+  --color-purple-500: var(--color-brand-500);
+  --color-purple-600: var(--color-brand-600);
+  --color-purple-700: var(--color-brand-700);
+  --color-purple-800: var(--color-brand-800);
+  --color-purple-900: var(--color-brand-900);
+  --color-purple-950: var(--color-brand-950);
+
+  --color-blue-50: var(--color-brand-50);
+  --color-blue-100: var(--color-brand-100);
+  --color-blue-200: var(--color-brand-200);
+  --color-blue-300: var(--color-brand-300);
+  --color-blue-400: var(--color-brand-400);
+  --color-blue-500: var(--color-brand-500);
+  --color-blue-600: var(--color-brand-600);
+  --color-blue-700: var(--color-brand-700);
+  --color-blue-800: var(--color-brand-800);
+  --color-blue-900: var(--color-brand-900);
+  --color-blue-950: var(--color-brand-950);
+}
+
+/* Kept in the base layer so that Tailwind text sizes and weights still work. */
+@layer base {
+  html {
+    color: #1d2b34;
+    background: #f4f7f8;
+    -webkit-font-smoothing: antialiased;
+    scroll-behavior: smooth;
+    scroll-padding-top: 5rem;
+  }
+
+  body {
+    min-width: 320px;
+    margin: 0;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  :where(a, button, summary, input, select, textarea):focus-visible {
+    outline: 3px solid var(--color-brand-400);
+    outline-offset: 2px;
+  }
+
+  /* Stops iPhones zooming in when a field is selected. */
+  @media (max-width: 639px) {
+    input:not([type="checkbox"], [type="radio"]),
+    select,
+    textarea {
+      font-size: 1rem !important;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

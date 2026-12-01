@@ -1,0 +1,464 @@
+const pool = require("../config/db");
+const acquirePlatformFeatureDispatch = require("../middleware/platformFeatureDispatch");
+const { PLAN_FEATURES, planHasFeature } = require("../config/plans");
+const { decryptAccessToken } = require("./whatsappCredentials");
+const { GRAPH_VERSION } = require("./metaGraph");
+const {
+  cleanText,
+  renderTemplate,
+  requireReadyTemplate,
+} = require("./whatsappTemplateService");
+const {
+  startReminder,
+  finishReminder,
+  createCallbackData,
+} = require("./reminderHistoryService");
+
+const TRIAL_WHATSAPP_LIMIT = 2;
+
+const reply = (status, body) => ({ status, body });
+
+// Return a trial credit when Meta did not accept the message.
+async function releaseTrialCredit(businessId) {
+  await pool.execute(
+    `UPDATE business_trial_usage
+     SET whatsapp_reminders_used =
+       GREATEST(whatsapp_reminders_used - 1, 0)
+     WHERE business_id = ?
+       AND trial_ends_at > NOW()`,
+    [businessId],
+  );
+}
+
+/**
+ * Check and send one WhatsApp reminder. Used for manual and automatic
+ * reminders. Returns the HTTP status and body for the result. `schedule` is
+ * only set for automatic reminders.
+ */
+async function sendWhatsAppReminder({
+  businessId,
+  invoiceId,
+  userId = null,
+  schedule = null,
+}) {
+  let trialCreditReserved = false;
+  let metaAccepted = false;
+  let reminderId = null;
+  let requestStarted = false;
+
+  try {
+    if (!Number.isSafeInteger(invoiceId) || invoiceId <= 0) {
+      return reply(400, {
+        success: false,
+        message: "Invalid invoice ID",
+      });
+    }
+
+    // Verify the invoice belongs to the authenticated business.
+    const [invoices] = await pool.execute(
+      `SELECT
+       i.id AS invoice_id,
+       i.invoice_number,
+        i.total_amount,
+        i.status,
+       c.id AS customer_id,
+       c.name AS customer_name,
+       c.phone AS customer_phone,
+       c.whatsapp_consent,
+       COALESCE(p.total_paid, 0) AS total_paid
+     FROM invoices i
+     JOIN customers c
+       ON c.id = i.customer_id
+      AND c.business_id = i.business_id
+      AND c.deleted_at IS NULL
+     LEFT JOIN (
+       SELECT invoice_id, SUM(amount) AS total_paid
+       FROM payments
+       GROUP BY invoice_id
+     ) p ON p.invoice_id = i.id
+     WHERE i.id = ?
+       AND i.business_id = ?`,
+      [invoiceId, businessId],
+    );
+
+    if (!invoices.length) {
+      return reply(404, {
+        success: false,
+        message: "Invoice not found",
+      });
+    }
+
+    const invoice = invoices[0];
+
+    if (
+      String(invoice.status || "")
+        .trim()
+        .toUpperCase() === "CANCELLED"
+    ) {
+      return reply(409, {
+        success: false,
+        code: "INVOICE_CANCELLED",
+        message: "Payment reminders cannot be sent for a cancelled invoice.",
+      });
+    }
+    const outstanding = Number(
+      (Number(invoice.total_amount) - Number(invoice.total_paid)).toFixed(2),
+    );
+
+    if (!Number.isFinite(outstanding) || outstanding <= 0) {
+      return reply(400, {
+        success: false,
+        message:
+          Number.isFinite(outstanding) && outstanding <= 0
+            ? "This invoice has no outstanding balance"
+            : "Could not calculate the outstanding balance",
+      });
+    }
+
+    if (Number(invoice.whatsapp_consent) !== 1) {
+      return reply(400, {
+        success: false,
+        message: "Customer has not given WhatsApp consent",
+      });
+    }
+
+    const recipient = String(invoice.customer_phone || "").replace(/\D/g, "");
+
+    if (!/^\d{8,15}$/.test(recipient)) {
+      return reply(400, {
+        success: false,
+        message: "Customer phone number must include the country code",
+      });
+    }
+
+    // Resolve WhatsApp credentials strictly from the authenticated business.
+    // Never fall back to shared .env access tokens for customer reminders.
+    const [connectionRows] = await pool.execute(
+      `SELECT status, phone_number_id, access_token_ciphertext,
+              access_token_iv, access_token_auth_tag, token_expires_at
+       FROM business_whatsapp_connections
+       WHERE business_id = ?
+       LIMIT 1`,
+      [businessId],
+    );
+
+    const whatsappConnection = connectionRows[0];
+
+    if (!whatsappConnection || whatsappConnection.status !== "ACTIVE") {
+      return reply(409, {
+        success: false,
+        code: "WHATSAPP_NOT_CONNECTED",
+        message: "Connect your business WhatsApp account before sending reminders.",
+      });
+    }
+
+    if (
+      whatsappConnection.token_expires_at &&
+      new Date(whatsappConnection.token_expires_at).getTime() <= Date.now()
+    ) {
+      return reply(409, {
+        success: false,
+        code: "WHATSAPP_TOKEN_EXPIRED",
+        message: "Your WhatsApp connection has expired. Reconnect your WhatsApp account.",
+      });
+    }
+
+    const token = decryptAccessToken(whatsappConnection);
+    const phoneNumberId = String(whatsappConnection.phone_number_id || "");
+
+    if (!token || !phoneNumberId) {
+      return reply(409, {
+        success: false,
+        code: "WHATSAPP_CONNECTION_INCOMPLETE",
+        message: "Your WhatsApp connection is incomplete. Reconnect your WhatsApp account.",
+      });
+    }
+
+    // Verify the latest subscription and its actual expiry time.
+    const [subscriptionRows] = await pool.execute(
+      `SELECT
+       bs.status,
+       bs.trial_ends_at,
+       bs.current_period_ends_at,
+       sp.features_json,
+         sp.feature_codes_json,
+       CASE
+         WHEN bs.status = 'TRIALING'
+          AND bs.trial_ends_at > NOW()
+           THEN 1
+         WHEN bs.status = 'ACTIVE'
+          AND bs.current_period_ends_at > NOW()
+           THEN 1
+         ELSE 0
+       END AS subscription_valid,
+       CASE
+         WHEN bs.status = 'TRIALING'
+          AND bs.trial_ends_at > NOW()
+           THEN 1
+         ELSE 0
+       END AS trial_active
+     FROM business_subscriptions bs
+     JOIN subscription_plans sp ON sp.id = bs.plan_id
+     WHERE bs.business_id = ?
+     ORDER BY bs.created_at DESC, bs.id DESC
+     LIMIT 1`,
+      [businessId],
+    );
+
+    const subscription = subscriptionRows[0];
+
+    if (!subscription) {
+      return reply(403, {
+        success: false,
+        code: "SUBSCRIPTION_REQUIRED",
+        message: "No subscription found. Please select a plan.",
+      });
+    }
+
+    if (!Number(subscription.subscription_valid)) {
+      return reply(403, {
+        success: false,
+        code: "SUBSCRIPTION_INACTIVE",
+        message:
+          "Your subscription has expired or is inactive. Please renew your subscription to continue.",
+      });
+    }
+
+    const trialActive = Boolean(subscription.trial_active);
+
+    // Trials can try automatic reminders, within the trial limits.
+    if (
+      schedule &&
+      !trialActive &&
+      !planHasFeature(subscription, PLAN_FEATURES.AUTOMATIC_REMINDERS)
+    ) {
+      return reply(403, {
+        success: false,
+        code: "AUTOMATIC_REMINDERS_UPGRADE_REQUIRED",
+        message: "Your plan doesn't include automatic reminders.",
+      });
+    }
+
+    // Check this before using a trial credit. Nothing is sent unless Meta has
+    // approved this shop's template.
+    const template = await requireReadyTemplate(businessId);
+
+    if (trialActive) {
+      // Atomically reserve one of the two trial credits.
+      const [usageResult] = await pool.execute(
+        `UPDATE business_trial_usage
+       SET whatsapp_reminders_used =
+         whatsapp_reminders_used + 1
+       WHERE business_id = ?
+         AND trial_starts_at <= NOW()
+         AND trial_ends_at > NOW()
+         AND whatsapp_reminders_used < ?`,
+        [businessId, TRIAL_WHATSAPP_LIMIT],
+      );
+
+      if (usageResult.affectedRows !== 1) {
+        return reply(403, {
+          success: false,
+          code: "TRIAL_WHATSAPP_LIMIT_REACHED",
+          message:
+            "Your trial includes only two WhatsApp reminders. Upgrade your plan to send more.",
+        });
+      }
+
+      trialCreditReserved = true;
+    } else if (
+      !planHasFeature(subscription, PLAN_FEATURES.WHATSAPP)
+    ) {
+      return reply(403, {
+        success: false,
+        code: "WHATSAPP_UPGRADE_REQUIRED",
+        message:
+          "WhatsApp reminders are unavailable on your current plan. Upgrade your plan to continue.",
+      });
+    }
+
+    // The order must match the template text, which has been checked.
+    // {{1}} customer name
+    // {{2}} invoice number
+    // {{3}} outstanding balance
+    const values = [
+      cleanText(invoice.customer_name),
+      cleanText(invoice.invoice_number),
+      `₹${outstanding.toFixed(2)}`,
+    ];
+
+    const payload = {
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: recipient,
+      type: "template",
+      template: {
+        name: template.name,
+        language: {
+          code: template.language,
+        },
+        components: [
+          {
+            type: "body",
+            parameters: values.map((text) => ({ type: "text", text })),
+          },
+        ],
+      },
+    };
+
+    // Saved before sending, so an interrupted send still appears in history.
+    reminderId = await startReminder({
+      businessId,
+      invoiceId,
+      channel: "WHATSAPP",
+      recipient,
+      outstandingAmount: outstanding,
+      providerAccountId: phoneNumberId,
+      userId,
+      schedule,
+    });
+
+    payload.biz_opaque_callback_data = createCallbackData(reminderId);
+
+    let apiResponse;
+    let apiData;
+
+    const releaseDispatch = await acquirePlatformFeatureDispatch("WHATSAPP", {
+      businessId,
+    });
+
+    try {
+      requestStarted = true;
+      apiResponse = await fetch(
+        `https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(30000),
+        },
+      );
+
+      // Set before reading the body: a bad body does not undo acceptance.
+      if (apiResponse.ok) {
+        metaAccepted = true;
+      }
+
+      apiData = await apiResponse.json();
+    } finally {
+      await releaseDispatch();
+    }
+
+    if (!apiResponse.ok) {
+      console.error(
+        "WhatsApp API rejected reminder:",
+        apiData.error?.code,
+        apiData.error?.message,
+      );
+
+      // A 4xx response is a clear rejection. After a 5xx response, the
+      // message may still have been sent.
+      await finishReminder(
+        reminderId,
+        apiResponse.status < 500 ? "FAILED" : "UNCERTAIN",
+        {
+          error:
+            apiData.error?.message || "WhatsApp did not accept the reminder.",
+        },
+      );
+
+      // Meta rejected the message, so return the reserved trial credit.
+      if (trialCreditReserved) {
+        await releaseTrialCredit(businessId);
+        trialCreditReserved = false;
+      }
+
+      return reply(502, {
+        success: false,
+        message:
+          apiData.error?.message ||
+          "WhatsApp rejected the reminder. Check the API configuration and template approval.",
+        code: apiData.error?.code || null,
+      });
+    }
+
+    // Meta accepted the request. Do not refund this credit even if
+    // later logging fails. Acceptance does not confirm delivery.
+
+    const messageId = apiData.messages?.[0]?.id;
+
+    if (!messageId) {
+      await finishReminder(reminderId, "UNCERTAIN", {
+        error: "Meta accepted the request without returning a message ID.",
+      });
+
+      return reply(502, {
+        success: false,
+        message:
+          "Meta responded successfully but did not return a message ID. Check the WhatsApp logs before retrying.",
+      });
+    }
+
+    const message = renderTemplate(values);
+
+    const historySaved = await finishReminder(reminderId, "SENT", {
+      providerMessageId: messageId,
+    });
+
+    return reply(201, {
+      success: true,
+      message: "WhatsApp accepted the reminder for sending",
+      data: {
+        log_id: reminderId,
+        history_saved: historySaved,
+        customer_name: invoice.customer_name,
+        customer_phone: invoice.customer_phone,
+        invoice_number: invoice.invoice_number,
+        outstanding_balance: outstanding.toFixed(2),
+        status: "SENT",
+        whatsapp_message_id: messageId,
+        reminder_message: message,
+        delivery_confirmed: false,
+      },
+    });
+  } catch (error) {
+    console.error("WhatsApp reminder error:", error.message);
+
+    // Does nothing if the outcome has already been recorded.
+    await finishReminder(
+      reminderId,
+      requestStarted ? "UNCERTAIN" : "FAILED",
+      {
+        error: requestStarted
+          ? "WhatsApp did not confirm whether the message was sent."
+          : "The reminder was not sent.",
+      },
+    );
+
+    // Refund only when a trial credit was reserved but Meta did not accept.
+    if (trialCreditReserved && !metaAccepted) {
+      try {
+        await releaseTrialCredit(businessId);
+      } catch (usageError) {
+        console.error(
+          "Failed to refund WhatsApp trial credit:",
+          usageError.message,
+        );
+      }
+    }
+
+    return reply(error.status || 500, {
+      success: false,
+      code: error.code || undefined,
+      message:
+        error.status === 503 || error.expose
+          ? error.message
+          : "Failed to send WhatsApp reminder",
+    });
+  }
+}
+
+module.exports = { sendWhatsAppReminder };
