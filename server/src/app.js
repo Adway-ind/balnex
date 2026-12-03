@@ -63,6 +63,12 @@ const {
 } = require("./middleware/rateLimiters");
 // Services
 const { sendWhatsAppMessage } = require("./services/whatsappService");
+const {
+  createClientIpFromAdminPanel,
+  createRequireHttps,
+  getAllowedOrigins,
+  getTrustProxy,
+} = require("./middleware/networkSecurity");
 
 // Background jobs
 // const { startSubscriptionExpiryJob } = require("./jobs/subscriptionExpiryJob");
@@ -72,18 +78,25 @@ const { sendWhatsAppMessage } = require("./services/whatsappService");
 // } = require("./jobs/sarvamWebhookRecoveryJob");
 
 const app = express();
-// Trust the local Nginx reverse proxy
-app.set("trust proxy", "loopback");
+// Don't tell visitors which framework the API uses.
+app.disable("x-powered-by");
+
+// Only these proxies may say who the visitor is. See networkSecurity.js.
+app.set("trust proxy", getTrustProxy());
 
 // =====================================================
 // MIDDLEWARE
 // =====================================================
 
+// These must come first, so every limit and log uses the right address.
+app.use(createRequireHttps());
+app.use(createClientIpFromAdminPanel());
+
 app.use(cookieParser());
 
 app.use(
   cors({
-    origin: ["http://localhost:3000", "http://localhost:5173"],
+    origin: getAllowedOrigins(),
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "Idempotency-Key"],
     credentials: true,

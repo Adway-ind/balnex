@@ -46,8 +46,12 @@ async function startServer() {
 
     startChatCleanupJob();
 
-    app.listen(PORT, () => {
-      console.log(`Balnex API running on http://localhost:${PORT}`);
+    // Set HOST to 127.0.0.1 if the tunnel runs on this server, so other
+    // computers can't connect to the API directly.
+    const host = process.env.HOST || undefined;
+
+    app.listen(PORT, host, () => {
+      console.log(`Balnex API running on port ${PORT}${host ? ` (${host} only)` : ""}`);
     });
   } catch (error) {
     console.error("Server startup failed:", error);
