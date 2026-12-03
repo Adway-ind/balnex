@@ -43,6 +43,8 @@ const platformAdminAuditLogRoutes = require("./routes/platformAdminAuditLogRoute
 const platformAdminSettingsRoutes = require("./routes/platformAdminSettingsRoutes");
 const platformAdminAnnouncementRoutes = require("./routes/platformAdminAnnouncementRoutes");
 const platformAdminEmergencyRoutes = require("./routes/platformAdminEmergencyRoutes");
+const platformAdminAdminsRoutes = require("./routes/platformAdminAdminsRoutes");
+const platformAdminPaymentReviewRoutes = require("./routes/platformAdminPaymentReviewRoutes");
 const platformAdminAiVoiceRoutes = require("./routes/platformAdminAiVoiceRoutes");
 const platformAdminReminderRoutes = require("./routes/platformAdminReminderRoutes");
 
@@ -161,6 +163,8 @@ app.use("/api/platform-admin/dashboard", platformAdminDashboardRoutes);
 app.use("/api/platform-admin/billing", platformAdminBillingRoutes);
 app.use("/api/platform-admin/customers", platformAdminCustomersRouter);
 app.use("/api/platform-admin/emergency-controls", platformAdminEmergencyRoutes);
+app.use("/api/platform-admin/admins", platformAdminAdminsRoutes);
+app.use("/api/platform-admin/payment-reviews", platformAdminPaymentReviewRoutes);
 
 // =====================================================
 // PLATFORM FEATURE ROUTES

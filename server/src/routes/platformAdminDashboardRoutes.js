@@ -203,4 +203,59 @@ router.get("/overview", async (req, res) => {
   }
 });
 
+// GET /api/platform-admin/dashboard/attention
+// Counts of things an admin should look at. Each is only counted for admins
+// who may open its page; the rest are null.
+router.get("/attention", async (req, res) => {
+  const permissions = req.platformAdmin?.permissions || [];
+  const can = (key) => permissions.includes(key);
+  const count = async (sql, params = []) => {
+    const [rows] = await pool.execute(sql, params);
+    return Number(rows[0]?.total || 0);
+  };
+
+  try {
+    const [heldPayments, unreadAlerts, failedReminders, trialsEnding] =
+      await Promise.all([
+        can("billing.read")
+          ? count(
+              `SELECT COUNT(*) AS total FROM subscription_payments
+               WHERE payment_status = 'REVIEW'`,
+            )
+          : null,
+        count(
+          `SELECT COUNT(*) AS total FROM platform_admin_security_alerts
+           WHERE platform_admin_id = ? AND is_read = 0`,
+          [req.platformAdmin.id],
+        ),
+        can("reminders.read")
+          ? count(
+              `SELECT COUNT(*) AS total FROM subscription_reminder_logs
+               WHERE status = 'FAILED'
+                 AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)`,
+            )
+          : null,
+        can("subscriptions.read")
+          ? count(
+              `SELECT COUNT(*) AS total FROM business_subscriptions
+               WHERE status = 'TRIALING'
+                 AND trial_ends_at >= NOW()
+                 AND trial_ends_at < DATE_ADD(NOW(), INTERVAL 7 DAY)`,
+            )
+          : null,
+      ]);
+
+    return res.json({
+      success: true,
+      attention: { heldPayments, unreadAlerts, failedReminders, trialsEnding },
+    });
+  } catch (error) {
+    console.error("Dashboard attention error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load items that need attention.",
+    });
+  }
+});
+
 module.exports = router;
