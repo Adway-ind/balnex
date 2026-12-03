@@ -223,11 +223,14 @@ router.get("/attention", async (req, res) => {
                WHERE payment_status = 'REVIEW'`,
             )
           : null,
-        count(
-          `SELECT COUNT(*) AS total FROM platform_admin_security_alerts
-           WHERE platform_admin_id = ? AND is_read = 0`,
-          [req.platformAdmin.id],
-        ),
+        // Only Super Admins can open the security center.
+        req.platformAdmin.roles?.includes("SUPER_ADMIN")
+          ? count(
+              `SELECT COUNT(*) AS total FROM platform_admin_security_alerts
+               WHERE platform_admin_id = ? AND is_read = 0`,
+              [req.platformAdmin.id],
+            )
+          : null,
         can("reminders.read")
           ? count(
               `SELECT COUNT(*) AS total FROM subscription_reminder_logs
