@@ -23,6 +23,7 @@ import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Subscription from "./pages/Subscription";
 import Settings from "./pages/settings";
+import Support from "./pages/Support";
 import AnalyticsAssistant from "./pages/AnalyticsAssistant";
 import VerifySecurity from "./pages/VerifySecurity";
 import Stock from "./pages/stock";
@@ -183,6 +184,7 @@ export default function App() {
         <Route path="/notifications" element={<Notifications />} />
         <Route path="/subscription" element={<Subscription />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/support" element={<Support />} />
       </Route>
 
       {/* 404 - All unknown routes */}

@@ -47,6 +47,8 @@ const platformAdminAdminsRoutes = require("./routes/platformAdminAdminsRoutes");
 const platformAdminPaymentReviewRoutes = require("./routes/platformAdminPaymentReviewRoutes");
 const platformAdminAiVoiceRoutes = require("./routes/platformAdminAiVoiceRoutes");
 const platformAdminReminderRoutes = require("./routes/platformAdminReminderRoutes");
+const platformAdminSupportRoutes = require("./routes/platformAdminSupportRoutes");
+const supportRoutes = require("./routes/supportRoutes");
 
 const subscriptionPaymentRoutes = require("./routes/subscriptionPaymentRoutes");
 const sarvamWebhookRoutes = require("./routes/sarvamWebhookRoutes");
@@ -104,6 +106,10 @@ app.use(
     credentials: true,
   }),
 );
+
+// Support requests can carry one screenshot of up to 2 MB, sent as base64.
+// Every other route keeps the default 100 KB limit below.
+app.use("/api/support", express.json({ limit: "3mb" }));
 
 // app.use(express.json());
 app.use(
@@ -165,6 +171,8 @@ app.use("/api/platform-admin/customers", platformAdminCustomersRouter);
 app.use("/api/platform-admin/emergency-controls", platformAdminEmergencyRoutes);
 app.use("/api/platform-admin/admins", platformAdminAdminsRoutes);
 app.use("/api/platform-admin/payment-reviews", platformAdminPaymentReviewRoutes);
+app.use("/api/platform-admin/support", platformAdminSupportRoutes);
+app.use("/api/support", supportRoutes);
 
 // =====================================================
 // PLATFORM FEATURE ROUTES

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, LoaderCircle, RefreshCw, ShieldCheck } from "lucide-react";
+import { Link } from "react-router-dom";
 import api from "../services/api";
 import PlanBadge from "../components/PlanBadge";
 import { UsagePanel } from "../components/PlanUsage";
@@ -444,7 +445,8 @@ export default function Subscription() {
           role="status"
           className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950"
         >
-          {review} If you need help, contact Balnex Support.
+          {review} If you need help,{" "}
+          <Link to="/support?new=1" className="underline">contact Balnex Support</Link>.
         </p>
       )}
 
@@ -476,8 +478,9 @@ export default function Subscription() {
 
       {plans && !subscription && (
         <ErrorMessage>
-          Your shop doesn&apos;t have a subscription record. Contact Balnex
-          Support before choosing a plan.
+          Your shop doesn&apos;t have a subscription record.{" "}
+          <Link to="/support?new=1" className="underline">Contact Balnex Support</Link>{" "}
+          before choosing a plan.
         </ErrorMessage>
       )}
 

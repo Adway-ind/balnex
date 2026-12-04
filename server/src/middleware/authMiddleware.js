@@ -1,7 +1,16 @@
   const jwt = require("jsonwebtoken");
   const pool = require("../config/db");
 
-  async function requireAuth(req, res, next) {
+  function requireAuth(req, res, next) {
+    return authenticate(req, res, next, false);
+  }
+
+  // For support only: a suspended shop can still ask Balnex for help.
+  function requireAuthAllowSuspended(req, res, next) {
+    return authenticate(req, res, next, true);
+  }
+
+  async function authenticate(req, res, next, allowSuspended) {
     try {
       const authorization = req.headers.authorization;
 
@@ -54,7 +63,10 @@
       }
 
       const user = users[0];
-      if (!user.business_id || user.account_status !== "ACTIVE") {
+      if (
+        !user.business_id ||
+        (user.account_status !== "ACTIVE" && !allowSuspended)
+      ) {
         return res.status(403).json({
           success: false,
           code: "BUSINESS_ACCOUNT_SUSPENDED",
@@ -105,4 +117,4 @@
     }
   }
 
-  module.exports = { requireAuth };
+  module.exports = { requireAuth, requireAuthAllowSuspended };

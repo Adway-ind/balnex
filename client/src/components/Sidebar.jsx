@@ -10,6 +10,7 @@ import {
   HandCoins,
   History,
   LayoutDashboard,
+  LifeBuoy,
   LogOut,
   MessageCircle,
   Package,
@@ -63,6 +64,7 @@ const groups = [
       { to: "/history", label: "Deleted customers", icon: History },
       { to: "/subscription", label: "Subscription", icon: CreditCard },
       { to: "/settings", label: "Settings", icon: Settings },
+      { to: "/support", label: "Help and support", icon: LifeBuoy },
     ],
   },
 ];
