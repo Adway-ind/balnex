@@ -37,6 +37,56 @@ function saveFile(file) {
   window.setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
+/**
+ * Print the PDF. Computers print it from a hidden frame. Phones and Safari
+ * can't do that, so they open the PDF to print from there. Return a message
+ * to show the user.
+ */
+export async function printInvoicePdf(invoice, showPending) {
+  const coarse = window.matchMedia?.("(pointer: coarse)").matches;
+  const safari = /^((?!chrome|chromium|android).)*safari/i.test(
+    navigator.userAgent,
+  );
+  // Open the tab now, while the click still counts, so it isn't blocked.
+  const tab = coarse || safari ? window.open("", "_blank") : null;
+
+  try {
+    const file = await loadPdf(invoice, showPending);
+    const url = URL.createObjectURL(file);
+    window.setTimeout(() => URL.revokeObjectURL(url), 120000);
+
+    if (tab) {
+      tab.location.href = url;
+      return "The invoice PDF opened. Use its Print or Share button to print it.";
+    }
+
+    const frame = document.createElement("iframe");
+    frame.title = "Invoice to print";
+    frame.style.cssText =
+      "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+    document.body.appendChild(frame);
+
+    await new Promise((resolve) => {
+      frame.onload = () => {
+        try {
+          frame.contentWindow.focus();
+          frame.contentWindow.print();
+        } catch {
+          window.open(url, "_blank");
+        }
+        resolve();
+      };
+      frame.src = url;
+    });
+    window.setTimeout(() => frame.remove(), 120000);
+
+    return "";
+  } catch (error) {
+    if (tab && !tab.closed) tab.close();
+    throw error;
+  }
+}
+
 /** Download the PDF. Return a message to show the user. */
 export async function downloadInvoice(invoice, showPending) {
   saveFile(await loadPdf(invoice, showPending));

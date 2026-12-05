@@ -5,10 +5,10 @@ import PendingSave from "../components/PendingSave";
 import InvoicePlaces from "../components/InvoicePlaces";
 import SendOptions from "../components/SendOptions";
 import { getDateRange, isInRange } from "../lib/dateFilter";
-import { getInvoiceTypes, getSavedPlaces } from "../lib/invoice";
+import { getInvoiceTypes } from "../lib/invoice";
 import {
   downloadInvoice,
-  getPendingBalance,
+  printInvoicePdf,
   shareInvoice,
 } from "../lib/shareInvoice";
 import { indiaToday, toDay } from "../lib/shop";
@@ -165,27 +165,6 @@ function StatCard({ title, value, icon: Icon, description, accent, badge }) {
       <p className="mt-1.5 text-xs text-slate-500">{description}</p>
     </div>
   );
-}
-
-const printEscape = (value) =>
-  String(value ?? "—").replace(
-    /[&<>"']/g,
-    (char) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        char
-      ],
-  );
-
-function openPrintDocument(title, body) {
-  const printWindow = window.open("", "_blank");
-  if (!printWindow)
-    throw new Error("Print window was blocked. Allow pop-ups and try again.");
-  printWindow.document.open();
-  printWindow.document
-    .write(`<!doctype html><html><head><title>${printEscape(title)}</title><meta charset="utf-8"><style>
-    *{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#172033;margin:0;padding:32px;font-size:12px}h1{font-size:24px;margin:0 0 6px}.muted{color:#64748b}.top{display:flex;justify-content:space-between;gap:24px;border-bottom:2px solid #263b70;padding-bottom:18px;margin-bottom:20px}.section{margin:18px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}.panel{background:#f8fafc;border:1px solid #e2e8f0;padding:12px;border-radius:8px}table{width:100%;border-collapse:collapse;margin-top:10px}th,td{padding:9px 8px;border-bottom:1px solid #e2e8f0;text-align:left}th{background:#f1f5f9;font-size:10px;text-transform:uppercase;color:#475569}.right{text-align:right}.totals{width:320px;margin-left:auto}.totals td{border:0;padding:5px 8px}.grand{font-weight:bold;font-size:15px;border-top:1px solid #94a3b8!important}.footer{margin-top:28px;border-top:1px solid #e2e8f0;padding-top:12px;color:#64748b}@page{size:A4;margin:12mm}@media print{body{padding:0}.no-print{display:none}}
-  </style></head><body>${body}<script>window.onload=()=>{window.focus();window.print();};</script></body></html>`);
-  printWindow.document.close();
 }
 
 export default function Invoices({
@@ -389,254 +368,20 @@ export default function Invoices({
       ? "Save your GST registration in Settings before creating an invoice."
       : "";
 
+  // Print the same PDF that's downloaded, shared and emailed.
   async function printInvoice(invoice, showPending) {
-    let printWindow;
+    if (sharingId !== null || downloadingId !== null) return;
+
+    setDownloadingId(invoice.id);
+    setSuccess("");
+    setPageError("");
+
     try {
-      // Open synchronously from the user's click so the browser does not block the popup.
-      printWindow = window.open("", "_blank");
-      if (!printWindow)
-        throw new Error(
-          "Print window was blocked. Allow pop-ups and try again.",
-        );
-      printWindow.document.write(
-        "<p style='font-family:Arial;padding:24px'>Preparing invoice for printing…</p>",
-      );
-
-      const [response, pending] = await Promise.all([
-        api.get(`/invoices/${invoice.id}`),
-        showPending ? getPendingBalance(invoice.id) : null,
-      ]);
-      const data = response.data?.data;
-      if (!response.data?.success || !data)
-        throw new Error("Unable to load invoice details.");
-
-      const esc = printEscape;
-      const pendingRows = pending?.other_count
-        ? `<tr><td>Other unpaid invoices (${esc(pending.other_count)})</td><td class="num">${money(pending.other_invoices)}</td></tr>
-              <tr class="balance-row"><td>Total pending balance</td><td class="num">${money(pending.total)}</td></tr>
-              <tr><td colspan="2" class="pending-note">As of ${esc(dateText(indiaToday()))}. Other invoices aren't part of this invoice's total or GST.</td></tr>`
-        : "";
-      const typeLabels = {
-        GST_TAX_INVOICE: "TAX INVOICE",
-        BILL_OF_SUPPLY: "BILL OF SUPPLY",
-        NON_GST_INVOICE: "INVOICE",
-      };
-      const documentTitle = typeLabels[data.invoice_type] || "INVOICE";
-      const invoiceNumber = data.invoice_number || `INV-${data.id}`;
-      const company =
-        data.supplier_trade_name || data.supplier_legal_name || "Business";
-      const customer =
-        data.recipient_trade_name || data.customer_name || "Customer";
-      const items = Array.isArray(data.items) ? data.items : [];
-
-      const itemRows = items
-        .map((item, index) => {
-          const qty = Number(item.quantity) || 0;
-          const rate = Number(item.unit_price) || 0;
-          const lineAmount = Number(item.line_total) || 0;
-          return `<tr>
-            <td class="serial">${index + 1}</td>
-            <td><strong>${esc(item.description || "—")}</strong></td>
-            <td>${esc(item.hsn_sac_code || "—")}</td>
-            <td class="num">${esc(item.quantity ?? "—")}</td>
-            <td class="num">${money(rate)}</td>
-            <td class="num">${esc(item.tax_rate ?? 0)}%</td>
-            <td class="num amount">${money(lineAmount)}</td>
-          </tr>`;
-        })
-        .join("");
-
-      const taxRows = [
-        ["CGST", data.cgst_total],
-        ["SGST", data.sgst_total],
-        ["IGST", data.igst_total],
-      ]
-        .filter(([, value]) => Number(value) > 0)
-        .map(
-          ([label, value]) =>
-            `<tr><td>${label}</td><td class="num">${money(value)}</td></tr>`,
-        )
-        .join("");
-
-      const discountRow =
-        Number(data.discount_amount) > 0
-          ? `<tr><td>Discount</td><td class="num">−${money(data.discount_amount)}</td></tr>`
-          : "";
-      const taxTreatmentNote =
-        data.invoice_type === "BILL_OF_SUPPLY"
-          ? `Bill of Supply${data.bill_of_supply_reason ? ` · ${String(data.bill_of_supply_reason).replaceAll("_", " ")}` : ""}`
-          : data.invoice_type === "NON_GST_INVOICE"
-            ? "Non-GST invoice"
-            : "";
-      const supplierAddress = data.supplier_registered_address || "";
-      const recipientAddress = data.recipient_registered_address || "";
-      const places = getSavedPlaces(data);
-      const addressHtml = (value) => esc(value).replace(/\n/g, "<br>");
-      const recipientState = places.customerState
-        ? `<div class="meta-line"><b>State:</b> ${esc(places.customerState)}</div>`
-        : "";
-      const delivery = [
-        places.deliveryAddress && addressHtml(places.deliveryAddress),
-        places.deliveryState && esc(places.deliveryState),
-      ]
-        .filter(Boolean)
-        .join("<br>");
-      const deliveryBlock = delivery
-        ? `<div class="address"><b>Delivered to:</b><br>${delivery}</div>`
-        : "";
-      const supplierGstin = data.supplier_gstin
-        ? `<div class="meta-line"><b>GSTIN:</b> ${esc(data.supplier_gstin)}</div>`
-        : "";
-      const recipientGstin = data.recipient_gstin
-        ? `<div class="meta-line"><b>GSTIN:</b> ${esc(data.recipient_gstin)}</div>`
-        : "";
-      const customerPhone = data.customer_phone
-        ? `<div class="meta-line"><b>Phone:</b> ${esc(data.customer_phone)}</div>`
-        : "";
-      const placeOfSupply = places.placeOfSupply
-        ? `<div><span>Place of Supply</span><strong>${esc(places.placeOfSupply)}</strong></div>`
-        : "";
-      const reverseCharge = data.reverse_charge
-        ? `<div><span>Reverse Charge</span><strong>${esc(data.reverse_charge)}</strong></div>`
-        : "";
-      const balance =
-        data.outstanding_balance != null
-          ? Number(data.outstanding_balance)
-          : Math.max(
-              0,
-              (Number(data.total_amount) || 0) - (Number(data.total_paid) || 0),
-            );
-
-      const paymentDetailsEnabled = Number(data.payment_details_enabled) === 1;
-
-      const paymentDetailRows = [
-        ["Bank", data.payment_bank_name],
-        ["Account Holder", data.payment_account_holder],
-        ["Account Number", data.payment_account_number],
-        ["IFSC", data.payment_ifsc],
-        ["Branch", data.payment_branch],
-      ]
-        .filter(([, value]) => value != null && String(value).trim() !== "")
-        .map(
-          ([label, value]) =>
-            `<div class="payment-detail-row">
-        <span>${esc(label)}</span>
-        <strong>${esc(value)}</strong>
-      </div>`,
-        )
-        .join("");
-
-      const paymentDetailsSection =
-        paymentDetailsEnabled && paymentDetailRows.length > 0
-          ? `<section class="bank-details">
-        <div class="eyebrow">PAYMENT DETAILS</div>
-        <div class="bank-details-content">
-          <div class="bank-details-list">
-            ${paymentDetailRows}
-          </div>
-        </div>
-      </section>`
-          : "";
-      const body = `
-        <main class="invoice-sheet">
-          <div class="copy-label">ORIGINAL FOR RECIPIENT</div>
-          <header class="invoice-header">
-            <div class="supplier-block">
-              <div class="eyebrow">FROM</div>
-              <h1>${esc(company)}</h1>
-              ${supplierAddress ? `<p class="address">${esc(supplierAddress).replace(/\n/g, "<br>")}</p>` : ""}
-              ${supplierGstin}
-            </div>
-            <div class="document-block">
-              <div class="document-title">${documentTitle}</div>
-              <div class="invoice-number">${esc(invoiceNumber)}</div>
-            </div>
-          </header>
-
-          <section class="meta-grid">
-            <div><span>Invoice Date</span><strong>${esc(dateText(data.invoice_date))}</strong></div>
-            <div><span>Due Date</span><strong>${esc(dateText(data.due_date))}</strong></div>
-            ${placeOfSupply}
-            ${reverseCharge}
-          </section>
-
-          <section class="party-grid">
-            <div class="party-card">
-              <div class="eyebrow">BILL TO</div>
-              <h2>${esc(customer)}</h2>
-              ${customerPhone}
-              ${recipientAddress ? `<div class="address">${esc(recipientAddress).replace(/\n/g, "<br>")}</div>` : ""}
-              ${recipientState}
-              ${recipientGstin}
-              ${deliveryBlock}
-            </div>
-            <div class="party-card">
-              <div class="eyebrow">INVOICE DETAILS</div>
-              <div class="detail-line"><span>Document</span><strong>${esc(documentTitle)}</strong></div>
-              <div class="detail-line"><span>Invoice No.</span><strong>${esc(invoiceNumber)}</strong></div>
-              ${taxTreatmentNote ? `<div class="detail-line"><span>Supply Type</span><strong>${esc(taxTreatmentNote)}</strong></div>` : ""}
-            </div>
-          </section>
-
-          <section class="items-section">
-            <table class="items-table">
-              <thead><tr>
-                <th class="serial">#</th><th>Description of Goods / Services</th><th>HSN/SAC</th>
-                <th class="num">Qty</th><th class="num">Rate (₹)</th><th class="num">GST</th><th class="num">Amount (₹)</th>
-              </tr></thead>
-              <tbody>${itemRows || `<tr><td colspan="7" class="empty-row">No line items available</td></tr>`}</tbody>
-            </table>
-          </section>
-
-          <section class="summary-grid">
-            <div class="amount-summary-spacer"></div>
-            <table class="totals-table">
-              <tr><td>Subtotal</td><td class="num">${money(data.subtotal_amount)}</td></tr>
-              ${discountRow}
-              ${taxRows}
-              <tr class="grand-total"><td>Grand Total</td><td class="num">${money(data.total_amount)}</td></tr>
-              <tr><td>Total Paid</td><td class="num paid">${money(data.total_paid)}</td></tr>
-              <tr class="balance-row"><td>Balance Due</td><td class="num">${money(balance)}</td></tr>
-              ${pendingRows}
-            </table>
-          </section>
-
-          ${paymentDetailsSection}
-
-          <footer class="invoice-footer">
-            <p>This is a computer-generated document.</p>
-            <div class="signature-area"><span>For ${esc(company)}</span><div class="signature-line"></div><strong>Authorised Signatory</strong></div>
-          </footer>
-        </main>`;
-
-      printWindow.document.open();
-      printWindow.document.write(`<!doctype html>
-        <html><head><title>${esc(invoiceNumber)} - ${esc(documentTitle)}</title>
-        <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-        <style>
-          *{box-sizing:border-box}
-          html,body{margin:0;padding:0;color:#18243a;font-family:Arial,Helvetica,sans-serif;font-size:10.5px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-          body{background:#edf1f6;padding:24px}
-          .invoice-sheet{position:relative;max-width:190mm;min-height:265mm;margin:0 auto;background:#fff;padding:13mm 14mm;box-shadow:0 8px 32px rgba(15,23,42,.12)}
-          .copy-label{text-align:right;color:#344256;font-size:8px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin-bottom:11px}
-          .invoice-header{display:flex;justify-content:space-between;gap:24px;align-items:flex-start;background:#172b4d;color:#fff;padding:20px 22px;margin:0 -14mm 17px;border-bottom:4px solid #b99a59}
-          .supplier-block{max-width:62%}.supplier-block .eyebrow{color:#e8edf5}.supplier-block h1{font-size:20px;line-height:1.2;margin:7px 0;color:#fff;letter-spacing:.01em}.address{line-height:1.55;color:#f3f6fa;margin:5px 0;white-space:normal}.meta-line{margin-top:5px;color:#f3f6fa}
-          .eyebrow{font-size:8px;font-weight:700;letter-spacing:.14em;color:#344256;text-transform:uppercase}
-          .document-block{text-align:right;min-width:155px}.document-title{font-size:20px;font-weight:800;color:#fff;letter-spacing:.06em}.invoice-number{font-size:13px;font-weight:700;margin-top:8px;color:#fff}
-          .meta-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:12px 14px;background:#f5f7fa;border:1px solid #dce3ec;border-left:3px solid #b99a59}.meta-grid span,.detail-line span{display:block;color:#344256;font-size:8px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;margin-bottom:5px}.meta-grid strong,.detail-line strong{font-size:10px;color:#1b2b45}
-          .party-grid{display:grid;grid-template-columns:1fr 1fr;gap:13px;margin:16px 0}.party-card{border:1px solid #dce3ec;padding:13px 14px;min-height:94px;background:#fff}.party-card h2{font-size:13px;margin:7px 0;color:#172b4d}.totals-table .pending-note{font-size:10px;font-weight:400;color:#526371;text-align:left}.party-card .address,.party-card .meta-line{color:#344054;overflow-wrap:anywhere}.detail-line{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #edf0f4}.detail-line:last-child{border-bottom:0}
-          .items-section{margin-top:15px}.items-table{width:100%;border-collapse:collapse;table-layout:auto}.items-table th{background:#172b4d;color:#fff;font-size:8px;text-transform:uppercase;letter-spacing:.06em;text-align:left;padding:10px 7px;border:1px solid #172b4d}.items-table td{padding:10px 7px;border:1px solid #dce3ec;vertical-align:top;line-height:1.45;color:#26364e}.items-table tbody tr:nth-child(even){background:#f8fafc}.items-table .serial{width:28px;text-align:center}.items-table th:nth-child(2){min-width:145px}.num{text-align:right;white-space:nowrap}.amount{font-weight:700;color:#172b4d}.empty-row{text-align:center;color:#344256;padding:18px!important}
-          .summary-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start;margin-top:18px}.amount-summary-spacer{min-height:1px}.totals-table{width:100%;border-collapse:collapse}.totals-table td{padding:6px 8px;border-bottom:1px solid #edf0f4;color:#26364e}.totals-table .grand-total td{border-top:2px solid #172b4d;border-bottom:0;padding-top:10px;font-size:13px;font-weight:800;color:#172b4d}.totals-table .paid{color:#18745a;font-weight:700}.totals-table .balance-row td{font-weight:800;color:#172b4d;background:#f1f4f8;border-top:1px solid #cbd5e1}
-          .bank-details{margin-top:19px;padding:14px 16px;border:1px solid #d5dde8;border-top:3px solid #172b4d;break-inside:avoid;background:#fff}.bank-details-content{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-top:11px}.bank-details-list{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px;flex:1}.payment-detail-row{display:flex;flex-direction:column;gap:4px;min-width:0}.payment-detail-row span{font-size:8px;color:#344256;font-weight:600;letter-spacing:.04em;text-transform:uppercase}.payment-detail-row strong{font-size:10px;color:#172b4d;overflow-wrap:anywhere}
-          .invoice-footer{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;border-top:1px solid #dce3ec;margin-top:27px;padding-top:14px;color:#344256;font-size:8px}.signature-area{min-width:175px;text-align:center;color:#172b4d}.signature-area>span{display:block;font-weight:700;margin-bottom:38px}.signature-line{border-top:1px solid #718096;margin-bottom:6px}.signature-area strong{font-size:8px;letter-spacing:.04em;text-transform:uppercase}
-          @page{size:A4 portrait;margin:0}
-          @media print{html,body{background:#fff}body{padding:0}.invoice-sheet{max-width:none;min-height:297mm;margin:0;padding:13mm 14mm;box-shadow:none}.invoice-header{margin-left:-14mm;margin-right:-14mm}.party-card,.amount-words,.meta-grid,.items-table tr,.bank-details{break-inside:avoid}.items-table thead{display:table-header-group}}
-          @media screen and (max-width:700px){body{padding:0}.invoice-sheet{padding:18px}.invoice-header{margin:0 -18px 16px;padding:18px;flex-direction:column}.document-block{text-align:left}.supplier-block{max-width:100%}.meta-grid{grid-template-columns:1fr 1fr}.party-grid,.summary-grid{grid-template-columns:1fr}.bank-details-list{grid-template-columns:1fr 1fr}.invoice-footer{align-items:flex-start}}
-        </style></head><body>${body}<script>window.onload=()=>{window.focus();window.print();};</script></body></html>`);
-      printWindow.document.close();
+      setSuccess(await printInvoicePdf(invoice, showPending));
     } catch (error) {
-      if (printWindow && !printWindow.closed) printWindow.close();
       setPageError(errorText(error));
+    } finally {
+      setDownloadingId(null);
     }
   }
 
