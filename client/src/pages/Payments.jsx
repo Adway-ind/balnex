@@ -251,6 +251,14 @@ function escapePrint(value) {
   return String(value ?? "—").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 }
 
+function writeReceipt(popup, title, body) {
+  popup.document.open();
+  popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapePrint(title)}</title><style>
+    *{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#172033;font-family:Arial,Helvetica,sans-serif;padding:28px}.receipt{max-width:760px;margin:0 auto;background:#fff;padding:42px 48px;box-shadow:0 8px 30px rgba(15,23,42,.08);position:relative}.top-rule{height:6px;background:#273c78;position:absolute;top:0;left:0;right:0}.header{display:flex;justify-content:space-between;gap:24px;padding-bottom:28px;border-bottom:1px solid #e2e8f0}.brand-name{font-size:21px;font-weight:800;color:#172554;margin-bottom:9px}.business-meta{font-size:11px;line-height:1.7;color:#64748b}.receipt-title{text-align:right}.eyebrow,.section-label{font-size:10px;font-weight:700;letter-spacing:1.2px;color:#64748b}.receipt-title h1{font-size:25px;margin:7px 0;color:#172554}.receipt-no{font-size:12px;font-weight:700;color:#334155}.status{display:inline-block;margin:24px 0 4px;padding:8px 12px;background:#ecfdf5;color:#047857;border-radius:4px;font-size:10px;font-weight:800;letter-spacing:.8px}.customer-section{padding:18px 0 22px}.customer-name{font-size:17px;font-weight:700;margin:9px 0 4px}.muted{font-size:12px;color:#64748b}.details-section,.summary-section{border:1px solid #e2e8f0;border-radius:7px;padding:18px 20px;margin:14px 0 20px}.section-label{margin-bottom:12px}.detail-row{display:flex;justify-content:space-between;gap:20px;padding:10px 0;border-bottom:1px solid #f1f5f9;font-size:12px}.detail-row:last-child{border-bottom:0}.detail-row span{color:#64748b}.detail-row strong{text-align:right;color:#1e293b;overflow-wrap:anywhere}.amount-panel{background:#f8fafc;border:1px solid #e2e8f0;border-radius:7px;padding:20px;margin:20px 0}.amount{font-size:30px;font-weight:800;color:#047857;margin:5px 0}.amount-caption{font-size:11px;color:#64748b}.summary-section{margin-top:20px}.summary-section .detail-row:last-child strong{color:#172554;font-weight:800}footer{margin-top:32px;padding-top:20px;border-top:1px solid #e2e8f0}.thank-you{font-size:13px;font-weight:700;color:#334155}.footer-note{font-size:10px;color:#64748b;margin-top:6px;max-width:430px;line-height:1.5}.signature{display:flex;flex-direction:column;align-items:flex-end;margin-top:30px;font-size:10px;color:#64748b}.signature i{display:block;width:170px;border-top:1px solid #94a3b8;margin-top:30px}@page{size:A4;margin:14mm}@media print{body{background:#fff;padding:0}.receipt{box-shadow:none;max-width:none;padding:24px 28px}.top-rule{print-color-adjust:exact;-webkit-print-color-adjust:exact}.status,.amount-panel{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+    </style></head><body>${body}<script>window.onload=()=>{window.focus();window.print();};</script></body></html>`);
+  popup.document.close();
+}
+
 function printPaymentReceipt(payment, businessSettings, invoicePayments = []) {
   const receiptRef = `RCP-${String(payment.id).padStart(6, "0")}`;
   const esc = escapePrint;
@@ -308,11 +316,75 @@ function printPaymentReceipt(payment, businessSettings, invoicePayments = []) {
     <footer><div class="thank-you">Thank you for your business.</div><div class="footer-note">This receipt confirms that the payment shown above has been recorded in the business account.</div><div class="signature"><span>Authorized signature</span><i></i></div></footer>
   </main>`;
 
-  popup.document.open();
-  popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Payment Receipt ${esc(receiptRef)}</title><style>
-    *{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#172033;font-family:Arial,Helvetica,sans-serif;padding:28px}.receipt{max-width:760px;margin:0 auto;background:#fff;padding:42px 48px;box-shadow:0 8px 30px rgba(15,23,42,.08);position:relative}.top-rule{height:6px;background:#273c78;position:absolute;top:0;left:0;right:0}.header{display:flex;justify-content:space-between;gap:24px;padding-bottom:28px;border-bottom:1px solid #e2e8f0}.brand-name{font-size:21px;font-weight:800;color:#172554;margin-bottom:9px}.business-meta{font-size:11px;line-height:1.7;color:#64748b}.receipt-title{text-align:right}.eyebrow,.section-label{font-size:10px;font-weight:700;letter-spacing:1.2px;color:#64748b}.receipt-title h1{font-size:25px;margin:7px 0;color:#172554}.receipt-no{font-size:12px;font-weight:700;color:#334155}.status{display:inline-block;margin:24px 0 4px;padding:8px 12px;background:#ecfdf5;color:#047857;border-radius:4px;font-size:10px;font-weight:800;letter-spacing:.8px}.customer-section{padding:18px 0 22px}.customer-name{font-size:17px;font-weight:700;margin:9px 0 4px}.muted{font-size:12px;color:#64748b}.details-section,.summary-section{border:1px solid #e2e8f0;border-radius:7px;padding:18px 20px;margin:14px 0 20px}.section-label{margin-bottom:12px}.detail-row{display:flex;justify-content:space-between;gap:20px;padding:10px 0;border-bottom:1px solid #f1f5f9;font-size:12px}.detail-row:last-child{border-bottom:0}.detail-row span{color:#64748b}.detail-row strong{text-align:right;color:#1e293b;overflow-wrap:anywhere}.amount-panel{background:#f8fafc;border:1px solid #e2e8f0;border-radius:7px;padding:20px;margin:20px 0}.amount{font-size:30px;font-weight:800;color:#047857;margin:5px 0}.amount-caption{font-size:11px;color:#64748b}.summary-section{margin-top:20px}.summary-section .detail-row:last-child strong{color:#172554;font-weight:800}footer{margin-top:32px;padding-top:20px;border-top:1px solid #e2e8f0}.thank-you{font-size:13px;font-weight:700;color:#334155}.footer-note{font-size:10px;color:#64748b;margin-top:6px;max-width:430px;line-height:1.5}.signature{display:flex;flex-direction:column;align-items:flex-end;margin-top:30px;font-size:10px;color:#64748b}.signature i{display:block;width:170px;border-top:1px solid #94a3b8;margin-top:30px}@page{size:A4;margin:14mm}@media print{body{background:#fff;padding:0}.receipt{box-shadow:none;max-width:none;padding:24px 28px}.top-rule{print-color-adjust:exact;-webkit-print-color-adjust:exact}.status,.amount-panel{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
-    </style></head><body>${body}<script>window.onload=()=>{window.focus();window.print();};</script></body></html>`);
-  popup.document.close();
+  writeReceipt(popup, `Payment Receipt ${receiptRef}`, body);
+}
+
+const byDateThenId = (a, b) =>
+  (new Date(a.payment_date || 0).getTime() || 0) -
+    (new Date(b.payment_date || 0).getTime() || 0) ||
+  Number(a.id) - Number(b.id);
+
+/**
+ * One receipt for a payment that was split across several invoices: the
+ * total, each invoice it paid, and what the customer still owes today.
+ */
+function printSplitReceipt(parts, businessSettings, allPayments, owedNow) {
+  const esc = escapePrint;
+  const sorted = [...parts].sort((a, b) => Number(a.id) - Number(b.id));
+  const first = sorted[0];
+  const receiptRef = `RCP-${String(first.id).padStart(6, "0")}`;
+  const popup = window.open("", "_blank");
+  if (!popup) throw new Error("Print window was blocked. Allow pop-ups and try again.");
+
+  const businessName = businessSettings?.business_name || businessSettings?.trade_name || "Business";
+  const businessAddress = businessSettings?.registered_address || businessSettings?.business_address || businessSettings?.address || "";
+  const businessPhone = businessSettings?.business_phone || businessSettings?.phone || "";
+  const businessEmail = businessSettings?.business_email || businessSettings?.email || "";
+  const businessGstin = businessSettings?.gstin || businessSettings?.gst_number || "";
+  const businessMeta = [businessAddress, businessPhone, businessEmail, businessGstin ? `GSTIN: ${businessGstin}` : ""]
+    .filter(Boolean).map(esc).map((value) => `<div>${value}</div>`).join("");
+  const line = (label, value) => `<div class="detail-row"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`;
+  const total = sorted.reduce((sum, part) => sum + toPaise(part.amount), 0) / 100;
+
+  // Each invoice's balance just after its part, from its payment history.
+  const rows = sorted.map((part) => {
+    const history = allPayments
+      .filter((item) => String(item.invoice_id) === String(part.invoice_id))
+      .sort(byDateThenId);
+    const index = history.findIndex((item) => String(item.id) === String(part.id));
+    const paidSoFar = history
+      .slice(0, index + 1)
+      .reduce((sum, item) => sum + toPaise(item.amount), 0);
+    const after = Math.max(0, toPaise(part.invoice_total) - paidSoFar) / 100;
+    const afterText = index < 0 ? "—" : after === 0 ? "Paid" : formatMoney(after);
+
+    return `<tr><td>${esc(part.invoice_number || `Invoice #${part.invoice_id}`)}</td><td class="num">${esc(formatMoney(part.amount))}</td><td class="num${after === 0 && index >= 0 ? " paid" : ""}">${esc(afterText)}</td></tr>`;
+  }).join("");
+
+  const body = `<style>.parts{width:100%;border-collapse:collapse;font-size:12px}.parts th{text-align:left;color:#64748b;font-weight:600;padding:8px 0;border-bottom:1px solid #e2e8f0}.parts td{padding:10px 0;border-bottom:1px solid #f1f5f9}.parts .num{text-align:right}.parts .paid{color:#047857;font-weight:700}.parts tfoot td{border-bottom:0;border-top:1px solid #e2e8f0;font-weight:800;color:#172554}</style>
+  <main class="receipt">
+    <div class="top-rule"></div>
+    <header class="header">
+      <div class="brand"><div class="brand-name">${esc(businessName)}</div><div class="business-meta">${businessMeta}</div></div>
+      <div class="receipt-title"><div class="eyebrow">PAYMENT CONFIRMATION</div><h1>Payment Receipt</h1><div class="receipt-no">${esc(receiptRef)}</div></div>
+    </header>
+    <div class="status">PAYMENT RECEIVED</div>
+    <section class="customer-section"><div class="section-label">RECEIVED FROM</div><div class="customer-name">${esc(first.customer_name || "Customer")}</div><div class="muted">${esc(first.customer_phone || "")}</div></section>
+    <section class="details-section"><div class="section-label">PAYMENT DETAILS</div>
+      ${line("Receipt date", formatDate(first.payment_date))}
+      ${line("Payment method", String(first.payment_method || "—").replaceAll("_", " "))}
+      ${first.notes ? line("Payment note", first.notes) : ""}
+    </section>
+    <div class="amount-panel"><div class="section-label">AMOUNT RECEIVED</div><div class="amount">${esc(formatMoney(total))}</div><div class="amount-caption">Applied to ${sorted.length} invoices, shown below</div></div>
+    <section class="summary-section"><div class="section-label">APPLIED TO</div>
+      <table class="parts"><thead><tr><th>Invoice</th><th class="num">Paid now</th><th class="num">Balance after</th></tr></thead>
+      <tbody>${rows}</tbody>
+      ${owedNow == null ? "" : `<tfoot><tr><td colspan="2">Still owed on all invoices today</td><td class="num">${esc(formatMoney(owedNow))}</td></tr></tfoot>`}</table>
+    </section>
+    <footer><div class="thank-you">Thank you for your business.</div><div class="footer-note">This receipt confirms that the payment shown above has been recorded in the business account.</div><div class="signature"><span>Authorized signature</span><i></i></div></footer>
+  </main>`;
+
+  writeReceipt(popup, `Payment Receipt ${receiptRef}`, body);
 }
 
 export default function Payments({
@@ -394,6 +466,30 @@ export default function Payments({
     () => invoices.filter((invoice) => Number(invoice.outstanding_balance) > 0),
     [invoices],
   );
+
+  // Payments that were one amount split across invoices, by their group.
+  const splitGroups = useMemo(() => {
+    const groups = new Map();
+    payments.forEach((payment) => {
+      if (!payment.split_group) return;
+      const list = groups.get(payment.split_group) || [];
+      list.push(payment);
+      groups.set(payment.split_group, list);
+    });
+    return groups;
+  }, [payments]);
+
+  // The other parts of this payment's split, or null if it wasn't split.
+  const splitParts = (payment) => {
+    const parts = payment.split_group && splitGroups.get(payment.split_group);
+    return parts && parts.length > 1 ? parts : null;
+  };
+
+  const customerOwedNow = (customerId) =>
+    invoices
+      .filter((invoice) => String(invoice.customer_id) === String(customerId))
+      .reduce((sum, invoice) => sum + toPaise(invoice.outstanding_balance), 0) /
+    100;
 
   const companyOutstandingInvoices = useMemo(
     () =>
@@ -992,12 +1088,28 @@ export default function Payments({
                           <span className="text-sm font-bold text-emerald-700">
                             +{formatMoney(payment.amount)}
                           </span>
+                          {splitParts(payment) && (
+                            <span className="mt-1 block text-xs font-semibold text-indigo-700">
+                              Part of{" "}
+                              {formatMoney(
+                                splitParts(payment).reduce(
+                                  (sum, part) => sum + toPaise(part.amount),
+                                  0,
+                                ) / 100,
+                              )}
+                            </span>
+                          )}
                         </td>
                         <td className="px-4 py-4 text-right">
                           <button
                             type="button"
                             onClick={() => {
                               try {
+                                const parts = splitParts(payment);
+                                if (parts) {
+                                  printSplitReceipt(parts, businessSettings, payments, customerOwedNow(payment.customer_id));
+                                  return;
+                                }
                                 const invoicePayments = payments.filter((item) => String(item.invoice_id) === String(payment.invoice_id));
                                 printPaymentReceipt(payment, businessSettings, invoicePayments);
                               }

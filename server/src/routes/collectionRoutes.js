@@ -90,6 +90,11 @@ router.get("/", async (req, res) => {
       `SELECT p.id, p.invoice_id, p.amount, p.payment_method,
               DATE_FORMAT(p.payment_date, '%Y-%m-%d') AS payment_date,
               p.notes, p.created_at,
+              -- Parts of one payment split across invoices share this.
+              CASE
+                WHEN p.idempotency_key REGEXP ':[0-9]+$'
+                THEN SUBSTRING_INDEX(p.idempotency_key, ':', 1)
+              END AS split_group,
               i.customer_id, i.invoice_number,
               i.total_amount AS invoice_total,
               c.name AS customer_name, c.phone AS customer_phone,

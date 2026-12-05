@@ -1,5 +1,22 @@
+const fs = require("fs");
+const path = require("path");
 const PDFDocument = require("pdfkit");
 const QRCode = require("qrcode");
+
+// Noto Sans has a rupee sign, which the built-in PDF fonts don't. Loaded
+// once. If the files are missing, bills use Helvetica and "Rs." instead.
+const FONTS = (() => {
+  try {
+    const dir = path.join(__dirname, "..", "assets", "fonts");
+    return {
+      regular: fs.readFileSync(path.join(dir, "NotoSans-Regular.ttf")),
+      bold: fs.readFileSync(path.join(dir, "NotoSans-Bold.ttf")),
+    };
+  } catch (error) {
+    console.error("Bill fonts not found, using Rs.:", error.message);
+    return null;
+  }
+})();
 
 // A UPI ID looks like name@bank.
 const UPI_ID = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/;
@@ -52,13 +69,13 @@ function createInvoicePdf(invoice, items = [], pending = null) {
 
     const num = (v) => Number(v || 0);
 
-    // The PDF fonts have no rupee sign, so amounts use "Rs.".
     const amount = (v) =>
       num(v).toLocaleString("en-IN", {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
       });
-    const money = (v) => `Rs. ${amount(v)}`;
+    const RUPEE = FONTS ? "₹" : "Rs.";
+    const money = (v) => (FONTS ? `₹${amount(v)}` : `Rs. ${amount(v)}`);
 
     const MONTHS = [
       "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -156,8 +173,14 @@ function createInvoicePdf(invoice, items = [], pending = null) {
       white: "#FFFFFF",
     };
 
-    const REGULAR = "Helvetica";
-    const BOLD = "Helvetica-Bold";
+    let REGULAR = "Helvetica";
+    let BOLD = "Helvetica-Bold";
+    if (FONTS) {
+      doc.registerFont("Noto", FONTS.regular);
+      doc.registerFont("Noto-Bold", FONTS.bold);
+      REGULAR = "Noto";
+      BOLD = "Noto-Bold";
+    }
 
     let y = TOP;
 
@@ -507,9 +530,9 @@ function createInvoicePdf(invoice, items = [], pending = null) {
       { label: "Description of goods / services", align: "left" },
       { label: "HSN/SAC", align: "left" },
       { label: "Qty", align: "right" },
-      { label: "Rate (Rs.)", align: "right" },
+      { label: `Rate (${RUPEE})`, align: "right" },
       { label: "GST", align: "right" },
-      { label: "Amount (Rs.)", align: "right" },
+      { label: `Amount (${RUPEE})`, align: "right" },
     ].map((col, index) => ({ ...col, w: fixed[index] }));
     cols[1].w = W - fixed.reduce((sum, value) => sum + value, 0);
 

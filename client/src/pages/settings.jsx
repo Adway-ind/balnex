@@ -1056,7 +1056,10 @@ export default function Settings() {
                       placeholder="Branch name"
                     />
                   </Field>
-                  <Field label="UPI ID">
+                  <Field
+                    label="UPI ID"
+                    hint="Bills show a UPI QR made from this ID."
+                  >
                     <input
                       className={inputClass}
                       value={payment.upi_id}
@@ -1068,39 +1071,6 @@ export default function Settings() {
                     />
                   </Field>
                 </div>
-
-                <Field
-                  label="UPI QR image URL"
-                  hint="Optional. Enter a publicly accessible HTTPS image URL. File upload is not supported."
-                >
-                  <input
-                    type="url"
-                    className={inputClass}
-                    value={payment.upi_qr_url}
-                    onChange={(e) =>
-                      update(setPayment, "upi_qr_url", e.target.value)
-                    }
-                    maxLength={2048}
-                    placeholder="https://example.com/upi-qr.png"
-                  />
-                </Field>
-
-                {payment.upi_qr_url.trim() && (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                    <p className="mb-3 text-xs font-semibold text-slate-600">
-                      QR image preview
-                    </p>
-                    <img
-                      src={payment.upi_qr_url}
-                      alt="UPI QR code preview"
-                      referrerPolicy="no-referrer"
-                      className="h-36 w-36 rounded-lg border border-slate-200 bg-white object-contain"
-                      onError={(e) => {
-                        e.currentTarget.style.display = "none";
-                      }}
-                    />
-                  </div>
-                )}
 
                 <div className="border-t border-slate-100 pt-2">
                   <Toggle
