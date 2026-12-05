@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 
 import api from "../services/api";
+import { refreshShop } from "../lib/shopBrand";
 import WhatsAppSetup from "../components/WhatsAppSetup";
 
 const sections = [
@@ -434,6 +435,9 @@ export default function Settings() {
       setNotice(null);
 
       await api.patch(`/settings/${endpoint}`, payload);
+
+      // Show a new shop name or logo at the top of the dashboard.
+      if (endpoint === "business") refreshShop();
 
       setNotice({ type: "success", message: "Changes saved successfully." });
 

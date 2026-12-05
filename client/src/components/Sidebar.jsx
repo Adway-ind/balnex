@@ -23,7 +23,8 @@ import {
 } from "lucide-react";
 import api from "../services/api";
 import { hasAccess } from "../lib/planUsage";
-import { BrandMark } from "./ui";
+import { useShop } from "../lib/shopBrand";
+import { ShopMark } from "./ui";
 import PlanBadge from "./PlanBadge";
 
 const groups = [
@@ -139,6 +140,7 @@ export default function Sidebar({ open, onClose }) {
   }, [open, onClose]);
 
   const user = getUser();
+  const shop = useShop();
   const plan = getPlan(subscription);
   const canSee = (link) =>
     !link.feature || (plan.active && hasAccess(subscription, link.feature));
@@ -173,17 +175,20 @@ export default function Sidebar({ open, onClose }) {
         } ${open ? "visible translate-x-0" : "invisible -translate-x-full"}`}
       >
         <div
-          className={`flex h-16 shrink-0 items-center justify-between px-5 ${
+          className={`flex h-16 shrink-0 items-center justify-between gap-2 px-5 ${
             collapsed ? "lg:justify-center lg:px-0" : ""
           }`}
         >
           <Link
             to="/dashboard"
             onClick={onClose}
-            aria-label="Balnex dashboard"
-            className={collapsed ? "lg:w-8 lg:overflow-hidden" : ""}
+            aria-label={`${shop?.name || "Balnex"} dashboard`}
+            title={collapsed ? shop?.name : undefined}
+            className={`min-w-0 flex-1 ${
+              collapsed ? "lg:w-8 lg:flex-none lg:overflow-hidden" : ""
+            }`}
           >
-            <BrandMark inverse />
+            <ShopMark shop={shop} inverse />
           </Link>
           <button
             type="button"

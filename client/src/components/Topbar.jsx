@@ -14,7 +14,8 @@ import {
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
 import { openCollect } from "../lib/shop";
-import { BrandMark, Button } from "./ui";
+import { useShop } from "../lib/shopBrand";
+import { Button, ShopMark } from "./ui";
 
 function formatDate(date) {
   if (!date) return "";
@@ -34,6 +35,7 @@ function formatDate(date) {
 export default function Topbar({ onMenuClick }) {
   const navigate = useNavigate();
   const notificationRef = useRef(null);
+  const shop = useShop();
 
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
@@ -247,8 +249,8 @@ export default function Topbar({ onMenuClick }) {
 
   return (
     <>
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
-      <div className="flex items-center gap-3">
+    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
+      <div className="flex min-w-0 items-center gap-3">
         <button
           onClick={onMenuClick}
           className="grid h-11 w-11 place-items-center rounded-lg text-slate-700 hover:bg-slate-100 lg:hidden"
@@ -257,12 +259,12 @@ export default function Topbar({ onMenuClick }) {
           <Menu size={20} />
         </button>
 
-        <span className="lg:hidden">
-          <BrandMark />
+        <span className="min-w-0 lg:hidden">
+          <ShopMark shop={shop} />
         </span>
       </div>
 
-      <div className="flex items-center gap-3 sm:gap-5">
+      <div className="flex shrink-0 items-center gap-3 sm:gap-5">
         <div className="hidden lg:block">
           <Button variant="accent" onClick={() => openCollect()}>
             <Plus size={17} />

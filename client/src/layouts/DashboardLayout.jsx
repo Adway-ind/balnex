@@ -13,6 +13,7 @@ import Sidebar from "../components/Sidebar";
 import Topbar from "../components/Topbar";
 import Payments from "../pages/Payments";
 import { openCollect, useOpenCollect } from "../lib/shop";
+import { useShop } from "../lib/shopBrand";
 
 const tabClass =
   "flex min-h-14 flex-col items-center justify-center gap-0.5 text-xs font-medium";
@@ -37,6 +38,18 @@ export default function DashboardLayout() {
   const [message, setMessage] = useState("");
 
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
+  const shop = useShop();
+
+  // Name the browser tab after the shop while its dashboard is open.
+  useEffect(() => {
+    if (!shop?.name) return undefined;
+
+    const previous = document.title;
+    document.title = `${shop.name} · Balnex`;
+    return () => {
+      document.title = previous;
+    };
+  }, [shop?.name]);
 
   useOpenCollect(({ customerId }) => {
     setMessage("");

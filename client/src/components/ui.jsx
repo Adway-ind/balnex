@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { AlertCircle } from "lucide-react";
+import { shopInitials } from "../lib/shopBrand";
 
 const BUTTON_STYLES = {
   primary:
@@ -23,24 +25,90 @@ export function Button({ variant, className, ...props }) {
   );
 }
 
+function BalnexIcon({ inverse = false, className = "h-8 w-8" }) {
+  return (
+    <svg viewBox="0 0 32 32" className={`${className} shrink-0`} aria-hidden="true">
+      <rect
+        width="32"
+        height="32"
+        rx="8"
+        className={inverse ? "fill-white" : "fill-brand-700"}
+      />
+      <path
+        d="M9 8h14M9 13h14M9 18h8"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        className={inverse ? "stroke-brand-800" : "stroke-white"}
+      />
+      <circle cx="22" cy="22" r="4" className="fill-marigold-400" />
+    </svg>
+  );
+}
+
+function ShopLogo({ name, logo, inverse }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => setFailed(false), [logo]);
+
+  if (logo && !failed) {
+    return (
+      <img
+        src={logo}
+        alt=""
+        onError={() => setFailed(true)}
+        className="h-8 w-8 shrink-0 rounded-lg bg-white object-contain"
+      />
+    );
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-xs font-bold ${
+        inverse ? "bg-white text-brand-950" : "bg-brand-700 text-white"
+      }`}
+    >
+      {shopInitials(name)}
+    </span>
+  );
+}
+
+/**
+ * The shop's logo and name, with "Powered by Balnex" under it. Shows the
+ * Balnex mark until the shop loads, or if it has no name.
+ */
+export function ShopMark({ shop, inverse = false }) {
+  if (!shop?.name) return <BrandMark inverse={inverse} />;
+
+  return (
+    <span className="flex min-w-0 items-center gap-2.5">
+      <ShopLogo name={shop.name} logo={shop.logo} inverse={inverse} />
+      <span className="min-w-0">
+        <span
+          title={shop.name}
+          className={`block truncate text-base font-bold leading-tight ${
+            inverse ? "text-white" : "text-brand-950"
+          }`}
+        >
+          {shop.name}
+        </span>
+        <span
+          className={`flex items-center gap-1 text-[11px] leading-4 ${
+            inverse ? "text-brand-300" : "text-slate-500"
+          }`}
+        >
+          <BalnexIcon inverse={inverse} className="h-3 w-3" />
+          Powered by Balnex
+        </span>
+      </span>
+    </span>
+  );
+}
+
 export function BrandMark({ inverse = false }) {
   return (
     <span className="inline-flex items-center gap-2.5">
-      <svg viewBox="0 0 32 32" className="h-8 w-8 shrink-0" aria-hidden="true">
-        <rect
-          width="32"
-          height="32"
-          rx="8"
-          className={inverse ? "fill-white" : "fill-brand-700"}
-        />
-        <path
-          d="M9 8h14M9 13h14M9 18h8"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          className={inverse ? "stroke-brand-800" : "stroke-white"}
-        />
-        <circle cx="22" cy="22" r="4" className="fill-marigold-400" />
-      </svg>
+      <BalnexIcon inverse={inverse} />
       <span
         className={`text-xl font-bold tracking-tight ${
           inverse ? "text-white" : "text-brand-950"
