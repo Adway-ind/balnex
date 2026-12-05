@@ -152,3 +152,21 @@
     animation-iteration-count: 1 !important;
   }
 }
+
+/* The Balnex agent blinks every few seconds. */
+.balnex-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: balnex-blink 5s ease-in-out infinite;
+}
+
+@keyframes balnex-blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}

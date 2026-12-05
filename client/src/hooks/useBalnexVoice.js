@@ -120,8 +120,10 @@ export function useBalnexVoice({ onTranscript } = {}) {
     }
   }, [language]);
 
-  const speak = useCallback((text) => {
-    if (!voiceEnabled || !("speechSynthesis" in window) || !text?.trim()) {
+  // `always` reads it even when "Read answers aloud" is off, for the Read
+  // aloud button on an answer.
+  const speak = useCallback((text, { always = false } = {}) => {
+    if ((!voiceEnabled && !always) || !("speechSynthesis" in window) || !text?.trim()) {
       return;
     }
 
