@@ -5,17 +5,19 @@ const QRCode = require("qrcode");
 const UPI_ID = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/;
 
 /**
- * The UPI link a payment app opens when the QR is scanned, with the amount
- * and bill number filled in. Return "" if the UPI ID isn't valid.
+ * The UPI link a payment app opens when the QR is scanned, with the bill
+ * number filled in. Without an amount, the customer types how much to pay,
+ * so they can pay part of the balance or other bills too. Return "" if the
+ * UPI ID isn't valid.
  */
-function upiPayLink({ upiId, payee, amount, invoiceNumber }) {
+function upiPayLink({ upiId, payee, amount = null, invoiceNumber }) {
   const id = String(upiId || "").trim();
-  if (!UPI_ID.test(id) || !(amount > 0)) return "";
+  if (!UPI_ID.test(id)) return "";
 
   const params = [
     ["pa", id],
     ["pn", String(payee || "").trim().slice(0, 50)],
-    ["am", amount.toFixed(2)],
+    ["am", amount > 0 ? amount.toFixed(2) : ""],
     ["cu", "INR"],
     ["tn", `Invoice ${invoiceNumber}`.slice(0, 50)],
   ].filter(([, value]) => value);
@@ -696,20 +698,18 @@ function createInvoicePdf(invoice, items = [], pending = null) {
           ].filter(([, value]) => text(value))
         : [];
 
-    // A UPI QR with the balance due, so the customer can scan and pay. Once
-    // the bill is paid, only the UPI ID is shown.
+    // A UPI QR so the customer can scan and pay. It has no amount: they type
+    // it, so they can pay part of the balance, or older bills too. Once
+    // nothing is owed, only the UPI ID is shown.
     const upiId =
       Number(invoice.payment_details_enabled) === 1
         ? text(invoice.payment_upi_id)
         : "";
-    const upiLink = upiId
-      ? upiPayLink({
-          upiId,
-          payee: company,
-          amount: Math.round(balance * 100) / 100,
-          invoiceNumber,
-        })
-      : "";
+    const totalPending = pending?.other_count ? num(pending.total) : 0;
+    const upiLink =
+      upiId && (balance > 0 || totalPending > 0)
+        ? upiPayLink({ upiId, payee: company, invoiceNumber })
+        : "";
     let upiQr = null;
     if (upiLink) {
       try {
@@ -721,9 +721,27 @@ function createInvoicePdf(invoice, items = [], pending = null) {
     if (upiId && !upiQr) paymentRows.push(["UPI ID", upiId]);
 
     const QR_SIZE = 66;
-    const qrBlockH = upiQr ? QR_SIZE + 9 + (paymentRows.length ? 9 : 0) : 0;
-
     const padBX = 10.5;
+
+    // The text beside the QR.
+    const qrTextW = halfW - padBX * 2 - QR_SIZE - 10;
+    const qrLines = [
+      [BOLD, 9, C.navy, "Scan to pay with any UPI app"],
+      [REGULAR, 7.5, C.body, `Balance on this bill: ${money(balance)}`],
+      ...(totalPending > 0
+        ? [[BOLD, 7.5, C.navy, `Total pending: ${money(totalPending)}`]]
+        : []),
+      [REGULAR, 7.5, C.body, `UPI ID: ${upiId}`],
+      [REGULAR, 7, C.note, "Type the amount you're paying in your UPI app."],
+    ];
+    const qrLineH = ([font, size, , value]) =>
+      doc.font(font).fontSize(size).heightOfString(value, { width: qrTextW });
+    const qrTextH =
+      qrLines.reduce((sum, line) => sum + qrLineH(line), 0) +
+      3 * (qrLines.length - 1);
+    const qrRowH = Math.max(QR_SIZE, qrTextH);
+    const qrBlockH = upiQr ? qrRowH + 9 + (paymentRows.length ? 9 : 0) : 0;
+
     const padBY = 9;
     const gridGapX = 12;
     const cellW = (halfW - padBX * 2 - gridGapX) / 2;
@@ -809,26 +827,17 @@ function createInvoicePdf(invoice, items = [], pending = null) {
         doc.fill("#000000");
 
         const tx = qx + QR_SIZE + 10;
-        const tw = halfW - padBX * 2 - QR_SIZE - 10;
-        let ly = py + QR_SIZE / 2 - 17;
-        doc
-          .font(BOLD)
-          .fontSize(9)
-          .fillColor(C.navy)
-          .text(`Scan to pay ${money(balance)}`, tx, ly, { width: tw });
-        ly = doc.y + 3;
-        doc
-          .font(REGULAR)
-          .fontSize(7.5)
-          .fillColor(C.body)
-          .text(`UPI ID: ${upiId}`, tx, ly, { width: tw });
-        ly = doc.y + 3;
-        doc
-          .fontSize(7)
-          .fillColor(C.note)
-          .text("GPay, PhonePe, Paytm or any UPI app", tx, ly, { width: tw });
+        let ly = py + (qrRowH - qrTextH) / 2;
+        qrLines.forEach(([font, size, color, value]) => {
+          doc
+            .font(font)
+            .fontSize(size)
+            .fillColor(color)
+            .text(value, tx, ly, { width: qrTextW });
+          ly = doc.y + 3;
+        });
 
-        py += QR_SIZE + 9;
+        py += qrRowH + 9;
         if (pairs.length) {
           doc
             .moveTo(LEFT + padBX, py)

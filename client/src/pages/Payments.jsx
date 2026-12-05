@@ -50,7 +50,11 @@ function readPending() {
 
   try {
     const saved = JSON.parse(sessionStorage.getItem(pendingStorageKey()));
-    if (saved?.key && saved?.paymentDate && saved?.form?.invoice_id) {
+    if (
+      saved?.key &&
+      saved?.paymentDate &&
+      (saved?.form?.invoice_id || saved?.form?.customer_id)
+    ) {
       pendingInMemory = saved;
     }
   } catch {
@@ -87,6 +91,43 @@ function wasRejected(error) {
 }
 
 const PAYMENTS_PER_REQUEST = 500;
+
+// "one" records a payment on one invoice. "split" spreads one amount across
+// a customer's unpaid invoices.
+const emptyForm = (overrides = {}) => ({
+  mode: "one",
+  invoice_id: "",
+  customer_id: "",
+  order: "newest",
+  amount: "",
+  payment_method: "UPI",
+  notes: "",
+  ...overrides,
+});
+
+const toPaise = (value) => Math.round(Number(value || 0) * 100);
+
+/**
+ * Show how an amount will be split across a customer's unpaid invoices. The
+ * server works it out again when it saves, the same way.
+ */
+function previewSplit(invoices, amount, order) {
+  const sorted = [...invoices].sort((a, b) => {
+    const byDate =
+      (new Date(a.invoice_date).getTime() || 0) -
+        (new Date(b.invoice_date).getTime() || 0) || Number(a.id) - Number(b.id);
+    return order === "newest" ? -byDate : byDate;
+  });
+
+  let left = Math.max(0, toPaise(amount));
+
+  return sorted.map((invoice) => {
+    const balance = toPaise(invoice.outstanding_balance);
+    const paying = Math.min(left, balance);
+    left -= paying;
+    return { invoice, balance: balance / 100, paying: paying / 100, after: (balance - paying) / 100 };
+  });
+}
 
 const paymentMethods = [
   { value: "CASH", label: "Cash", icon: Banknote },
@@ -299,12 +340,7 @@ export default function Payments({
   const [pending, setPending] = useState(readPending);
   const submitLockRef = useRef(false);
 
-  const [form, setForm] = useState({
-    invoice_id: "",
-    amount: "",
-    payment_method: "UPI",
-    notes: "",
-  });
+  const [form, setForm] = useState(() => emptyForm());
 
   const fetchData = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -376,18 +412,19 @@ export default function Payments({
     setPending(saved);
 
     if (saved) {
-      setForm(saved.form);
+      setForm(emptyForm(saved.form));
     } else {
-      setForm({
-        // Choose an invoice only when the customer is already known.
-        invoice_id:
-          initialCustomerId != null && companyOutstandingInvoices.length
-            ? String(companyOutstandingInvoices[0].id)
-            : "",
-        amount: "",
-        payment_method: "UPI",
-        notes: "",
-      });
+      setForm(
+        emptyForm({
+          // Choose an invoice only when the customer is already known.
+          invoice_id:
+            initialCustomerId != null && companyOutstandingInvoices.length
+              ? String(companyOutstandingInvoices[0].id)
+              : "",
+          customer_id:
+            initialCustomerId != null ? String(initialCustomerId) : "",
+        }),
+      );
       setFormError(
         pageError ||
           (companyOutstandingInvoices.length
@@ -489,15 +526,49 @@ export default function Payments({
     ? Math.max(0, Number(selectedInvoice.outstanding_balance) || 0)
     : 0;
 
+  // Customers with unpaid invoices, for paying several at once.
+  const customersWithDues = useMemo(() => {
+    const byCustomer = new Map();
+
+    availableInvoices.forEach((invoice) => {
+      const id = String(invoice.customer_id);
+      const entry = byCustomer.get(id) || {
+        id,
+        name: invoice.customer_name || "Customer",
+        phone: invoice.customer_phone || "",
+        invoices: [],
+        total: 0,
+      };
+      entry.invoices.push(invoice);
+      entry.total += Number(invoice.outstanding_balance) || 0;
+      byCustomer.set(id, entry);
+    });
+
+    return [...byCustomer.values()].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+  }, [availableInvoices]);
+
+  const selectedCustomer = customersWithDues.find(
+    (customer) => customer.id === String(form.customer_id),
+  );
+  const customerOwes = selectedCustomer
+    ? toPaise(selectedCustomer.total) / 100
+    : 0;
+  const splitRows = useMemo(
+    () =>
+      selectedCustomer
+        ? previewSplit(selectedCustomer.invoices, form.amount, form.order)
+        : [],
+    [selectedCustomer, form.amount, form.order],
+  );
+  const isSplit = form.mode === "split";
+
   function openModal() {
     const saved = readPending();
 
     setPending(saved);
-    setForm(
-      saved
-        ? saved.form
-        : { invoice_id: "", amount: "", payment_method: "UPI", notes: "" },
-    );
+    setForm(emptyForm(saved ? saved.form : {}));
     setFormError("");
     setModalOpen(true);
     setInvoiceSearch("");
@@ -520,13 +591,18 @@ export default function Payments({
   function checkForm() {
     const amount = Number(form.amount);
 
-    if (!selectedInvoice) return "Choose an invoice.";
+    if (isSplit && !selectedCustomer) return "Choose a customer.";
+    if (!isSplit && !selectedInvoice) return "Choose an invoice.";
 
     if (!/^\d+(\.\d{1,2})?$/.test(form.amount) || amount <= 0) {
       return "Enter an amount above zero, with up to 2 decimal places.";
     }
 
-    if (amount > selectedOutstanding) {
+    if (isSplit) {
+      if (toPaise(form.amount) > toPaise(customerOwes)) {
+        return `That's more than ${selectedCustomer.name} owes. Enter ${formatMoney(customerOwes)} or less.`;
+      }
+    } else if (amount > selectedOutstanding) {
       return `The payment can't be more than the ${formatMoney(selectedOutstanding)} balance.`;
     }
 
@@ -583,12 +659,22 @@ export default function Payments({
       attempt = {
         key: globalThis.crypto.randomUUID(),
         paymentDate: indiaToday(),
-        form: {
-          invoice_id: String(selectedInvoice.id),
-          amount: form.amount,
-          payment_method: form.payment_method,
-          notes: form.notes.trim(),
-        },
+        form: isSplit
+          ? {
+              mode: "split",
+              customer_id: selectedCustomer.id,
+              order: form.order,
+              amount: form.amount,
+              payment_method: form.payment_method,
+              notes: form.notes.trim(),
+            }
+          : {
+              mode: "one",
+              invoice_id: String(selectedInvoice.id),
+              amount: form.amount,
+              payment_method: form.payment_method,
+              notes: form.notes.trim(),
+            },
       };
 
       // Save it before sending, in case the reply never arrives.
@@ -600,14 +686,24 @@ export default function Payments({
     setSaving(true);
 
     try {
+      const details = {
+        amount: attempt.form.amount,
+        payment_method: attempt.form.payment_method,
+        payment_date: attempt.paymentDate,
+        notes: attempt.form.notes || null,
+      };
+      const splitting = attempt.form.mode === "split";
       const response = await api.post(
-        `/invoices/${attempt.form.invoice_id}/payments`,
-        {
-          amount: attempt.form.amount,
-          payment_method: attempt.form.payment_method,
-          payment_date: attempt.paymentDate,
-          notes: attempt.form.notes || null,
-        },
+        splitting
+          ? "/invoice-payments/split"
+          : `/invoices/${attempt.form.invoice_id}/payments`,
+        splitting
+          ? {
+              ...details,
+              customer_id: Number(attempt.form.customer_id),
+              order: attempt.form.order,
+            }
+          : details,
         { headers: { "Idempotency-Key": attempt.key } },
       );
 
@@ -615,7 +711,17 @@ export default function Payments({
         throw new Error("The server did not confirm the payment.");
       }
 
-      await finishPayment("Payment recorded.");
+      const parts = response.data.data?.payments;
+      await finishPayment(
+        splitting && Array.isArray(parts)
+          ? `${formatMoney(attempt.form.amount)} recorded across ${parts.length} ${parts.length === 1 ? "invoice" : "invoices"}: ${parts
+              .map(
+                (part) =>
+                  `${part.invoice_number || `Invoice #${part.invoice_id}`} ${formatMoney(part.amount)}${part.invoice_status === "PAID" ? " (paid)" : ""}`,
+              )
+              .join(", ")}.`
+          : "Payment recorded.",
+      );
     } catch (error) {
       if (
         error.response?.data?.code === "IDEMPOTENCY_RESPONSE_UNAVAILABLE"
@@ -980,6 +1086,99 @@ export default function Payments({
                 disabled={Boolean(pending)}
                 className="m-0 min-w-0 space-y-4 border-0 p-0 disabled:opacity-70"
               >
+              <div
+                role="radiogroup"
+                aria-label="What is this payment for?"
+                className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
+              >
+                {[
+                  ["one", "One invoice"],
+                  ["split", "Several invoices of a customer"],
+                ].map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={form.mode === value}
+                    onClick={() => {
+                      setForm((current) => ({
+                        ...current,
+                        mode: value,
+                        amount: "",
+                      }));
+                      setFormError("");
+                    }}
+                    className={`min-h-9 rounded-lg px-2 text-xs font-semibold transition ${
+                      form.mode === value
+                        ? "bg-white text-indigo-700 shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {isSplit ? (
+                <div>
+                  <label
+                    htmlFor="payment-customer"
+                    className="mb-1 block text-xs font-bold text-slate-700"
+                  >
+                    Customer
+                  </label>
+                  <select
+                    id="payment-customer"
+                    value={form.customer_id}
+                    onChange={(event) => {
+                      setForm((current) => ({
+                        ...current,
+                        customer_id: event.target.value,
+                        amount: "",
+                      }));
+                      setFormError("");
+                    }}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-800 outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50"
+                  >
+                    <option value="">Choose a customer</option>
+                    {customersWithDues.map((customer) => (
+                      <option key={customer.id} value={customer.id}>
+                        {customer.name}
+                        {customer.phone ? ` · ${customer.phone}` : ""} ·{" "}
+                        {customer.invoices.length} unpaid ·{" "}
+                        {formatMoney(customer.total)}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedCustomer && (
+                    <div className="mt-2 flex items-center justify-between rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2.5">
+                      <p className="text-xs text-amber-900">
+                        {selectedCustomer.name} owes{" "}
+                        <span className="font-black">
+                          {formatMoney(customerOwes)}
+                        </span>{" "}
+                        on {selectedCustomer.invoices.length}{" "}
+                        {selectedCustomer.invoices.length === 1
+                          ? "invoice"
+                          : "invoices"}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((current) => ({
+                            ...current,
+                            amount: customerOwes.toFixed(2),
+                          }))
+                        }
+                        className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 shadow-2xs transition hover:bg-amber-100"
+                      >
+                        Use full amount
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+              <>
               <div>
                 <div className="relative">
                   <label
@@ -1168,6 +1367,8 @@ export default function Payments({
                   </div>
                 </div>
               )}
+              </>
+              )}
 
               <div>
                 <label
@@ -1186,7 +1387,10 @@ export default function Payments({
                     name="amount"
                     type="number"
                     min="0.01"
-                    max={selectedOutstanding || undefined}
+                    max={
+                      (isSplit ? customerOwes : selectedOutstanding) ||
+                      undefined
+                    }
                     step="0.01"
                     value={form.amount}
                     onChange={(event) => {
@@ -1199,6 +1403,99 @@ export default function Payments({
                   />
                 </div>
               </div>
+
+              {isSplit && selectedCustomer && (
+                <div className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="payment-order"
+                      className="mb-1 block text-xs font-bold text-slate-700"
+                    >
+                      Pay first
+                    </label>
+                    <select
+                      id="payment-order"
+                      value={form.order}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          order: event.target.value,
+                        }))
+                      }
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-800 outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50"
+                    >
+                      <option value="newest">Newest invoice first</option>
+                      <option value="oldest">Oldest invoice first</option>
+                    </select>
+                  </div>
+
+                  {toPaise(form.amount) > toPaise(customerOwes) && (
+                    <p role="alert" className="text-xs font-medium text-rose-700">
+                      That&apos;s more than {selectedCustomer.name} owes. Enter{" "}
+                      {formatMoney(customerOwes)} or less.
+                    </p>
+                  )}
+
+                  <div className="overflow-hidden rounded-xl border border-slate-200">
+                    <p className="border-b border-slate-100 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700">
+                      How it will be split
+                    </p>
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-left text-slate-500">
+                          <th className="px-3.5 py-2 font-semibold">Invoice</th>
+                          <th className="hidden px-2 py-2 text-right font-semibold sm:table-cell">
+                            Balance
+                          </th>
+                          <th className="px-2 py-2 text-right font-semibold">
+                            Paying now
+                          </th>
+                          <th className="px-3.5 py-2 text-right font-semibold">
+                            After
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {splitRows.map(({ invoice, balance, paying, after }) => (
+                          <tr
+                            key={invoice.id}
+                            className="border-t border-slate-100"
+                          >
+                            <td className="px-3.5 py-2">
+                              <p className="whitespace-nowrap font-semibold text-slate-800">
+                                {invoice.invoice_number ||
+                                  `Invoice #${invoice.id}`}
+                              </p>
+                              <p className="text-slate-500">
+                                {formatDate(invoice.invoice_date)}
+                              </p>
+                            </td>
+                            <td className="hidden px-2 py-2 text-right text-slate-700 sm:table-cell">
+                              {formatMoney(balance)}
+                            </td>
+                            <td className="px-2 py-2 text-right font-bold text-slate-900">
+                              {paying > 0 ? formatMoney(paying) : "—"}
+                            </td>
+                            <td className="px-3.5 py-2 text-right">
+                              {paying === 0 ? (
+                                <span className="text-slate-400">No change</span>
+                              ) : after === 0 ? (
+                                <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+                                  Paid
+                                </span>
+                              ) : (
+                                <span className="rounded-md bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
+                                  {formatMoney(after)} left
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label

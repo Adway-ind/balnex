@@ -18,14 +18,20 @@ test("the UPI link has the balance and bill number", () => {
   );
 });
 
-test("no UPI link for a paid bill or a wrong UPI ID", () => {
-  const link = (upiId, amount) =>
-    upiPayLink({ upiId, payee: "Shop", amount, invoiceNumber: "1" });
+test("without an amount, the customer types it", () => {
+  assert.equal(
+    upiPayLink({ upiId: "shop@okexample", payee: "Shop", invoiceNumber: "7" }),
+    "upi://pay?pa=shop@okexample&pn=Shop&cu=INR&tn=Invoice%207",
+  );
+});
 
-  assert.equal(link("shop@okexample", 0), "");
-  assert.equal(link("not a upi id", 100), "");
-  assert.equal(link("shop@ok&am=1", 100), "");
-  assert.equal(link("", 100), "");
+test("no UPI link for a wrong UPI ID", () => {
+  const link = (upiId) =>
+    upiPayLink({ upiId, payee: "Shop", invoiceNumber: "1" });
+
+  assert.equal(link("not a upi id"), "");
+  assert.equal(link("shop@ok&am=1"), "");
+  assert.equal(link(""), "");
 });
 
 test("a bill with a UPI ID still makes a PDF", async () => {
