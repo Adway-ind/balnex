@@ -15,6 +15,7 @@ import Dues from "./pages/Dues";
 import Customers from "./pages/Customers";
 import Invoices from "./pages/Invoices";
 import Payments from "./pages/Payments";
+import Quotations from "./pages/Quotations";
 import Reminders from "./pages/Reminders";
 import Companies from "./pages/Companies";
 import DeletionHistory from "./pages/DeletionHistory";
@@ -173,6 +174,7 @@ export default function App() {
         />
 
         <Route path="/invoices" element={<Invoices />} />
+        <Route path="/quotations" element={<Quotations />} />
         <Route path="/stock/in" element={<StockIn />} />
         <Route path="/stock/out" element={<StockOut />} />
         <Route path="/stock/adjustments" element={<StockAdjustments />} />

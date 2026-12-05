@@ -156,3 +156,68 @@ export async function shareInvoice({
 
   return `Invoice PDF downloaded. WhatsApp opened with the message; attach ${file.name} before sending.`;
 }
+
+// Quotations use the same bill design, titled QUOTATION.
+
+async function loadQuotePdf(quote) {
+  const { data } = await api.get(`/quotations/${quote.id}/pdf`, {
+    responseType: "blob",
+  });
+
+  return new File([data], `quotation-${quote.quote_number}.pdf`, {
+    type: "application/pdf",
+  });
+}
+
+/** Download a quotation's PDF. Return a message to show the user. */
+export async function downloadQuotation(quote) {
+  saveFile(await loadQuotePdf(quote));
+  return `Quotation ${quote.quote_number} PDF download started.`;
+}
+
+/**
+ * Share a quotation's PDF. If this device can't share files, download it and
+ * open WhatsApp. Return a message to show the user, or "" if they cancel.
+ */
+export async function shareQuotation({ quote, shopName }) {
+  const file = await loadQuotePdf(quote);
+  const message = [
+    `Hello ${quote.customer_name || "Customer"},`,
+    "",
+    `Please find quotation ${quote.quote_number}${shopName ? ` from ${shopName}` : ""} attached.`,
+    `Quoted amount: ${formatMoney(quote.total_amount)}`,
+    quote.valid_until ? `Valid till: ${formatDay(quote.valid_until)}` : null,
+    "",
+    "This is a quotation, not a bill.",
+    "Powered by Balnex",
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
+
+  if (navigator.share && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({
+        files: [file],
+        title: `Quotation ${quote.quote_number}`,
+        text: message,
+      });
+      return `Quotation ${quote.quote_number} shared using your device's share menu.`;
+    } catch (error) {
+      if (error?.name === "AbortError") return "";
+      console.warn("Unable to share the file directly:", error);
+    }
+  }
+
+  saveFile(file);
+
+  const number = whatsappPhone(quote.customer_phone);
+  window.open(
+    number
+      ? `https://web.whatsapp.com/send?phone=${number}&text=${encodeURIComponent(message)}`
+      : "https://web.whatsapp.com/",
+    "_blank",
+    "noopener,noreferrer",
+  );
+
+  return `Quotation PDF downloaded. WhatsApp opened with the message; attach ${file.name} before sending.`;
+}

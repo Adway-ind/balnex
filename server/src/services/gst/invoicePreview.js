@@ -188,6 +188,18 @@ async function previewInvoice(businessId, body) {
     line_amounts: totals.lines.map((line, index) =>
       items[index].isReady ? line.gross : null,
     ),
+    // Each line after the discount and GST, for quotations. Only when GST is
+    // known.
+    lines: taxType
+      ? totals.lines.map((line, index) => ({
+          tax_rate: items[index].taxTreatment === "TAXABLE" ? items[index].taxRate : 0,
+          taxable: line.taxable,
+          cgst: line.cgstAmount,
+          sgst: line.sgstAmount,
+          igst: line.igstAmount,
+          line_total: line.lineTotal,
+        }))
+      : null,
     message,
   };
 }

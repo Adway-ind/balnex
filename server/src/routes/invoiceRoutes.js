@@ -37,6 +37,7 @@ const {
   requireRoom,
 } = require("../services/planLimits");
 const { getInvoiceAddresses } = require("../services/gst/invoiceAddress");
+const { markInvoiced } = require("./quotationRoutes");
 const { MAX_ADDRESS_LENGTH, readAddress } = require("../services/address");
 
 const {
@@ -447,7 +448,25 @@ router.post("/", protectRequest("CREATE_INVOICE"), requireActiveSubscription, as
       delivery_state_code: deliveryStateCodeInput = null,
       delivery_address: deliveryAddressInput = null,
       expected_total: expectedTotal = null,
+      quotation_id: quotationInput = null,
     } = req.body || {};
+
+    // Set when the bill is made from a quotation.
+    const quotationId =
+      quotationInput === null || quotationInput === undefined
+        ? null
+        : Number(quotationInput);
+
+    if (
+      quotationId !== null &&
+      (!Number.isSafeInteger(quotationId) || quotationId <= 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+
+        message: "Invalid quotation.",
+      });
+    }
 
     let invoiceTypeToSave = invoice_type;
 
@@ -1839,6 +1858,20 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       },
     };
 
+    // A quotation can only be invoiced once. Its row lock makes a second bill
+    // wait, then fail.
+
+    if (quotationId) {
+      await markInvoiced(connection, {
+        businessId,
+        quotationId,
+        customerId,
+        invoiceId,
+      });
+
+      reply.data.quotation_id = quotationId;
+    }
+
     // Commit the invoice, items, stock and saved reply together.
 
     await saveReply(connection, req, reply);
@@ -1854,6 +1887,16 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     if (await replyIfSaved(error, req, res)) return;
 
     if (replyToLimit(error, res)) return;
+
+    if (error.quoteInvoiced) {
+      return res.status(409).json({
+        success: false,
+
+        code: "QUOTE_ALREADY_INVOICED",
+
+        message: error.message,
+      });
+    }
 
     console.error("Create invoice error:", error);
 

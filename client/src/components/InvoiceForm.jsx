@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { BadgeCheck, Plus, Search, Trash2, X } from "lucide-react";
 import api from "../services/api";
-import { apiError, formatMoney, indiaToday } from "../lib/shop";
+import { addDays, apiError, formatMoney, indiaToday } from "../lib/shop";
 import { saveError, saveSafely } from "../lib/safeSave";
 import { useInvoiceTotals } from "../lib/useInvoiceTotals";
 import {
@@ -766,22 +766,43 @@ function Totals({ totals, error, onRetry, isGst }) {
   );
 }
 
-export default function InvoiceForm({ initialCustomerId, onClose, onCreated }) {
+// How long a new quotation is valid for, unless the shop changes it.
+const QUOTE_VALID_DAYS = 15;
+
+/**
+ * The New invoice form. With mode "quote" it saves a quotation instead: no
+ * stock check or plan limit, and "Valid till" in place of the due date. With
+ * `quotation`, it makes a bill from that quote, filled in from it.
+ */
+export default function InvoiceForm({
+  initialCustomerId,
+  onClose,
+  onCreated,
+  mode = "invoice",
+  quotation = null,
+}) {
+  const isQuote = mode === "quote";
+  const noun = isQuote ? "quotation" : "invoice";
   const [options, setOptions] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [customerType, setCustomerType] = useState("INDIVIDUAL");
   const [customer, setCustomer] = useState(null);
   const [addressDraft, setAddressDraft] = useState(null);
-  const [form, setForm] = useState(() => ({
-    invoiceType: "",
-    billReason: "",
-    invoiceDate: indiaToday(),
-    dueDate: "",
-    deliveryState: "",
-    deliveryAddress: "",
-    discount: "",
-    lines: [newLine()],
-  }));
+  const [form, setForm] = useState(() =>
+    quotation?.form
+      ? // A bill made from a quote is dated today, with the usual due date.
+        { ...quotation.form, invoiceDate: indiaToday(), dueDate: "" }
+      : {
+          invoiceType: "",
+          billReason: "",
+          invoiceDate: indiaToday(),
+          dueDate: isQuote ? addDays(indiaToday(), QUOTE_VALID_DAYS) : "",
+          deliveryState: "",
+          deliveryAddress: "",
+          discount: "",
+          lines: [newLine()],
+        },
+  );
   // The item that a new service will be added to.
   const [serviceLine, setServiceLine] = useState(null);
   // After the first try, check again with every change. This clears each
@@ -817,9 +838,18 @@ export default function InvoiceForm({ initialCustomerId, onClose, onCreated }) {
         types,
         companies: hasCompanies(plan?.data.subscription),
       });
+      const stock = new Map(
+        products.map((item) => [Number(item.id), Number(item.stock_quantity) || 0]),
+      );
       setForm((current) => ({
         ...current,
         invoiceType: current.invoiceType || types[0] || "",
+        // Stock may have changed since the quote was made.
+        lines: current.lines.map((line) =>
+          line.kind === "PRODUCT"
+            ? { ...line, available: stock.get(line.itemId) ?? 0 }
+            : line,
+        ),
       }));
       if (initial) {
         setCustomer(initial);
@@ -864,7 +894,7 @@ export default function InvoiceForm({ initialCustomerId, onClose, onCreated }) {
     if (saving) return;
     if (
       started &&
-      !window.confirm("Close this invoice? Your changes will be lost.")
+      !window.confirm(`Close this ${noun}? Your changes will be lost.`)
     ) {
       return;
     }
@@ -993,10 +1023,25 @@ export default function InvoiceForm({ initialCustomerId, onClose, onCreated }) {
   } = useInvoiceTotals(form, context, Boolean(options));
   // Use the last totals, so fields don't disappear while new ones load.
   const needs = getAddressNeeds(form, context, lastTotals);
-  const check = () =>
-    addressDraft?.trim()
-      ? "Save the customer's address, or cancel your change, first."
-      : checkInvoice(form, context, totals);
+  const check = () => {
+    if (addressDraft?.trim()) {
+      return "Save the customer's address, or cancel your change, first.";
+    }
+    if (!isQuote) return checkInvoice(form, context, totals);
+    if (form.dueDate && form.dueDate < form.invoiceDate) {
+      return "The valid-till date can't be before the quote date.";
+    }
+    // A quote doesn't use stock, so don't check it.
+    return checkInvoice(
+      {
+        ...form,
+        dueDate: "",
+        lines: form.lines.map((line) => ({ ...line, available: Infinity })),
+      },
+      context,
+      totals,
+    );
+  };
   const problem = (tried && check()) || failed;
 
   const submit = async (event) => {
@@ -1013,14 +1058,32 @@ export default function InvoiceForm({ initialCustomerId, onClose, onCreated }) {
 
     setSaving(true);
     try {
-      const response = await saveSafely("invoice", {
-        path: "/invoices",
-        label: `${formatMoney(totals.total)} invoice for ${customer.name}`,
-        body: toRequest(form, context, totals),
-      });
+      const request = toRequest(form, context, totals);
+      const response = isQuote
+        ? await saveSafely("quote", {
+            path: "/quotations",
+            label: `${formatMoney(totals.total)} quotation for ${customer.name}`,
+            body: {
+              ...request,
+              quote_date: form.invoiceDate,
+              valid_until: form.dueDate || null,
+              // Kept so "Make invoice" can fill in this form.
+              form: {
+                ...form,
+                lines: form.lines.map(({ available: _available, ...line }) => line),
+              },
+            },
+          })
+        : await saveSafely("invoice", {
+            path: "/invoices",
+            label: `${formatMoney(totals.total)} invoice for ${customer.name}`,
+            body: quotation
+              ? { ...request, quotation_id: Number(quotation.id) }
+              : request,
+          });
       await onCreated(response);
     } catch (err) {
-      setFailed(saveError(err, "Unable to create the invoice."));
+      setFailed(saveError(err, `Unable to create the ${noun}.`));
       // The total may have changed since it was shown.
       reloadTotals();
     } finally {
@@ -1041,7 +1104,11 @@ export default function InvoiceForm({ initialCustomerId, onClose, onCreated }) {
             id="invoice-form-title"
             className="text-lg font-semibold text-slate-950"
           >
-            New invoice
+            {isQuote
+              ? "New quotation"
+              : quotation
+                ? `New invoice from ${quotation.quote_number}`
+                : "New invoice"}
           </h2>
           <button
             ref={closeButton}
@@ -1064,7 +1131,7 @@ export default function InvoiceForm({ initialCustomerId, onClose, onCreated }) {
           )}
           {options && !options.types.length && (
             <ErrorMessage>
-              Save your GST registration in Settings before creating an invoice.
+              Save your GST registration in Settings before creating {isQuote ? "a quotation" : "an invoice"}.
             </ErrorMessage>
           )}
 
@@ -1075,8 +1142,8 @@ export default function InvoiceForm({ initialCustomerId, onClose, onCreated }) {
               noValidate
               className="space-y-6"
             >
-              <PendingSave kind="invoice" onSaved={onCreated} />
-              <PlanLimit limit="invoices" />
+              <PendingSave kind={isQuote ? "quote" : "invoice"} onSaved={onCreated} />
+              {!isQuote && <PlanLimit limit="invoices" />}
 
               <Section title="Customer">
                 {customer ? (
@@ -1147,7 +1214,7 @@ export default function InvoiceForm({ initialCustomerId, onClose, onCreated }) {
                   />
                 )}
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Invoice date">
+                  <Field label={isQuote ? "Quote date" : "Invoice date"}>
                     <input
                       type="date"
                       value={form.invoiceDate}
@@ -1158,8 +1225,12 @@ export default function InvoiceForm({ initialCustomerId, onClose, onCreated }) {
                     />
                   </Field>
                   <Field
-                    label="Due date (optional)"
-                    hint={`If empty: ${Number(settings.default_due_days) || 0} days after the invoice date`}
+                    label={isQuote ? "Valid till (optional)" : "Due date (optional)"}
+                    hint={
+                      isQuote
+                        ? "After this date the quotation shows as expired."
+                        : `If empty: ${Number(settings.default_due_days) || 0} days after the invoice date`
+                    }
                   >
                     <input
                       type="date"
@@ -1330,7 +1401,13 @@ export default function InvoiceForm({ initialCustomerId, onClose, onCreated }) {
                 Cancel
               </Button>
               <Button type="submit" form="invoice-form" disabled={saving}>
-                {saving ? "Creating..." : "Create invoice"}
+                {saving
+                  ? isQuote
+                    ? "Saving..."
+                    : "Creating..."
+                  : isQuote
+                    ? "Save quotation"
+                    : "Create invoice"}
               </Button>
             </div>
           </footer>

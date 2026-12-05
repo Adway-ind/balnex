@@ -109,8 +109,11 @@ function createInvoicePdf(invoice, items = [], pending = null) {
       BILL_OF_SUPPLY: "BILL OF SUPPLY",
       NON_GST_INVOICE: "INVOICE",
     };
-    const documentTitle =
-      titles[invoice.invoice_type] ||
+    // A quotation uses the same design, with no payments.
+    const isQuote = invoice.is_quotation === true;
+    const documentTitle = isQuote
+      ? "QUOTATION"
+      : titles[invoice.invoice_type] ||
       (invoice.supplier_gstin && num(invoice.tax_total) > 0
         ? "TAX INVOICE"
         : "INVOICE");
@@ -326,8 +329,12 @@ function createInvoicePdf(invoice, items = [], pending = null) {
           : "";
 
     const metaCells = [
-      ["Invoice date", date(invoice.invoice_date)],
-      ["Due date", date(invoice.due_date)],
+      isQuote
+        ? ["Quote date", date(invoice.invoice_date)]
+        : ["Invoice date", date(invoice.invoice_date)],
+      isQuote
+        ? ["Valid till", date(invoice.valid_until)]
+        : ["Due date", date(invoice.due_date)],
       placeOfSupply ? ["Place of supply", placeOfSupply] : null,
       reverseCharge ? ["Reverse charge", reverseCharge] : null,
     ].filter(Boolean);
@@ -403,7 +410,7 @@ function createInvoicePdf(invoice, items = [], pending = null) {
 
     const detailLines = [
       ["Document", documentTitle],
-      ["Invoice no.", invoiceNumber],
+      [isQuote ? "Quotation no." : "Invoice no.", invoiceNumber],
       supplyType ? ["Supply type", supplyType] : null,
     ].filter(Boolean);
 
@@ -494,7 +501,7 @@ function createInvoicePdf(invoice, items = [], pending = null) {
 
     // Invoice details
     let dy = cardTop + cardPadY;
-    eyebrow("Invoice details", detailX + cardPadX, dy);
+    eyebrow(isQuote ? "Quotation details" : "Invoice details", detailX + cardPadX, dy);
     dy += 6 + 4;
     detailLines.forEach(([label, value], index) => {
       const rowH = detailRowH(value);
@@ -643,8 +650,10 @@ function createInvoicePdf(invoice, items = [], pending = null) {
       discount > 0 ? { label: "Discount", value: `-${money(discount)}` } : null,
       ...taxRows.map(([label, value]) => ({ label, value: money(value) })),
       { label: "Grand total", value: money(total), kind: "grand" },
-      { label: "Total paid", value: money(paid), kind: "paid" },
-      { label: "Balance due", value: money(balance), kind: "balance" },
+      isQuote ? null : { label: "Total paid", value: money(paid), kind: "paid" },
+      isQuote
+        ? null
+        : { label: "Balance due", value: money(balance), kind: "balance" },
     ].filter(Boolean);
 
     const today = new Date().toLocaleDateString("en-IN", {
@@ -654,7 +663,7 @@ function createInvoicePdf(invoice, items = [], pending = null) {
       year: "numeric",
     });
 
-    if (pending?.other_count) {
+    if (!isQuote && pending?.other_count) {
       rows.push(
         {
           label: `Other unpaid invoices (${pending.other_count})`,
@@ -700,7 +709,11 @@ function createInvoicePdf(invoice, items = [], pending = null) {
     const totalsH = rows.reduce((sum, row) => sum + rowHeight(row), 0);
 
     // Notes and payment details go on the left of the totals.
-    const notes = text(invoice.notes);
+    const notes = isQuote
+      ? [text(invoice.notes), "This is a quotation, not a bill."]
+          .filter(Boolean)
+          .join(" ")
+      : text(invoice.notes);
     const notesH = notes
       ? 6 +
         5.25 +
