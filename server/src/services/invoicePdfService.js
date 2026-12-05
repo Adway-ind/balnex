@@ -1,4 +1,33 @@
 const PDFDocument = require("pdfkit");
+const QRCode = require("qrcode");
+
+// A UPI ID looks like name@bank.
+const UPI_ID = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/;
+
+/**
+ * The UPI link a payment app opens when the QR is scanned, with the amount
+ * and bill number filled in. Return "" if the UPI ID isn't valid.
+ */
+function upiPayLink({ upiId, payee, amount, invoiceNumber }) {
+  const id = String(upiId || "").trim();
+  if (!UPI_ID.test(id) || !(amount > 0)) return "";
+
+  const params = [
+    ["pa", id],
+    ["pn", String(payee || "").trim().slice(0, 50)],
+    ["am", amount.toFixed(2)],
+    ["cu", "INR"],
+    ["tn", `Invoice ${invoiceNumber}`.slice(0, 50)],
+  ].filter(([, value]) => value);
+
+  // Keep "@" as it is: some UPI apps don't read "%40".
+  return `upi://pay?${params
+    .map(
+      ([key, value]) =>
+        `${key}=${encodeURIComponent(value).replace(/%40/g, "@")}`,
+    )
+    .join("&")}`;
+}
 
 /**
  * Draw an invoice as an A4 PDF. This is the only bill design: download,
@@ -667,6 +696,33 @@ function createInvoicePdf(invoice, items = [], pending = null) {
           ].filter(([, value]) => text(value))
         : [];
 
+    // A UPI QR with the balance due, so the customer can scan and pay. Once
+    // the bill is paid, only the UPI ID is shown.
+    const upiId =
+      Number(invoice.payment_details_enabled) === 1
+        ? text(invoice.payment_upi_id)
+        : "";
+    const upiLink = upiId
+      ? upiPayLink({
+          upiId,
+          payee: company,
+          amount: Math.round(balance * 100) / 100,
+          invoiceNumber,
+        })
+      : "";
+    let upiQr = null;
+    if (upiLink) {
+      try {
+        upiQr = QRCode.create(upiLink, { errorCorrectionLevel: "M" }).modules;
+      } catch (error) {
+        console.error("UPI QR error:", error.message);
+      }
+    }
+    if (upiId && !upiQr) paymentRows.push(["UPI ID", upiId]);
+
+    const QR_SIZE = 66;
+    const qrBlockH = upiQr ? QR_SIZE + 9 + (paymentRows.length ? 9 : 0) : 0;
+
     const padBX = 10.5;
     const padBY = 9;
     const gridGapX = 12;
@@ -685,14 +741,16 @@ function createInvoicePdf(invoice, items = [], pending = null) {
           }),
         ),
       );
-    const boxH = pairs.length
-      ? padBY * 2 +
-        2.25 +
-        6 +
-        7.5 +
-        pairs.reduce((sum, pair) => sum + pairH(pair), 0) +
-        6 * (pairs.length - 1)
-      : 0;
+    const boxH =
+      pairs.length || upiQr
+        ? padBY * 2 +
+          2.25 +
+          6 +
+          7.5 +
+          qrBlockH +
+          pairs.reduce((sum, pair) => sum + pairH(pair), 0) +
+          6 * Math.max(pairs.length - 1, 0)
+        : 0;
     const sideH = notesH + (notesH && boxH ? 12 : 0) + boxH;
 
     ensure(Math.min(Math.max(totalsH, sideH), BOTTOM - TOP));
@@ -710,7 +768,7 @@ function createInvoicePdf(invoice, items = [], pending = null) {
       leftY = doc.y + 12;
     }
 
-    if (pairs.length) {
+    if (boxH) {
       if (leftY + boxH > BOTTOM) {
         newPage();
         leftY = y;
@@ -722,6 +780,67 @@ function createInvoicePdf(invoice, items = [], pending = null) {
       let py = boxTop + 2.25 + padBY;
       eyebrow("Payment details", LEFT + padBX, py);
       py += 6 + 7.5;
+
+      if (upiQr) {
+        const qx = LEFT + padBX;
+        const n = upiQr.size;
+        const quiet = 2;
+        const cell = QR_SIZE / (n + quiet * 2);
+
+        doc.rect(qx, py, QR_SIZE, QR_SIZE).fill("#FFFFFF");
+        // Draw each run of dark squares in a row as one block.
+        for (let r = 0; r < n; r += 1) {
+          let c = 0;
+          while (c < n) {
+            if (!upiQr.get(r, c)) {
+              c += 1;
+              continue;
+            }
+            const start = c;
+            while (c < n && upiQr.get(r, c)) c += 1;
+            doc.rect(
+              qx + (quiet + start) * cell,
+              py + (quiet + r) * cell,
+              (c - start) * cell,
+              cell,
+            );
+          }
+        }
+        doc.fill("#000000");
+
+        const tx = qx + QR_SIZE + 10;
+        const tw = halfW - padBX * 2 - QR_SIZE - 10;
+        let ly = py + QR_SIZE / 2 - 17;
+        doc
+          .font(BOLD)
+          .fontSize(9)
+          .fillColor(C.navy)
+          .text(`Scan to pay ${money(balance)}`, tx, ly, { width: tw });
+        ly = doc.y + 3;
+        doc
+          .font(REGULAR)
+          .fontSize(7.5)
+          .fillColor(C.body)
+          .text(`UPI ID: ${upiId}`, tx, ly, { width: tw });
+        ly = doc.y + 3;
+        doc
+          .fontSize(7)
+          .fillColor(C.note)
+          .text("GPay, PhonePe, Paytm or any UPI app", tx, ly, { width: tw });
+
+        py += QR_SIZE + 9;
+        if (pairs.length) {
+          doc
+            .moveTo(LEFT + padBX, py)
+            .lineTo(LEFT + halfW - padBX, py)
+            .dash(2, { space: 2 })
+            .lineWidth(0.75)
+            .strokeColor("#D5DDE8")
+            .stroke()
+            .undash();
+          py += 9;
+        }
+      }
 
       pairs.forEach((pair) => {
         pair.forEach(([label, value], i) => {
@@ -888,4 +1007,4 @@ function createInvoicePdf(invoice, items = [], pending = null) {
   });
 }
 
-module.exports = { createInvoicePdf };
+module.exports = { createInvoicePdf, upiPayLink };
