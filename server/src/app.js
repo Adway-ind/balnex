@@ -22,6 +22,7 @@ const { recordSecurityEvent } = require("./services/securityEventService");
 const customerRoutes = require("./routes/customerRoutes");
 const invoiceRoutes = require("./routes/invoiceRoutes");
 const quotationRoutes = require("./routes/quotationRoutes");
+const reportRoutes = require("./routes/reportRoutes");
 const paymentRoutes = require("./routes/paymentRoutes");
 const collectionRoutes = require("./routes/collectionRoutes");
 const analyticsAssistantRoutes = require("./routes/analyticsAssistantRoutes");
@@ -189,6 +190,7 @@ app.use("/api/customers", customerRoutes);
 
 app.use("/api/invoices", invoiceRoutes);
 app.use("/api/quotations", quotationRoutes);
+app.use("/api/reports", reportRoutes);
 app.use("/api/analytics-assistant", analyticsAssistantRoutes);
 app.use("/api/chat", chatRoutes);
 

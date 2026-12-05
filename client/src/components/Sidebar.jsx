@@ -7,6 +7,7 @@ import {
   ChevronsRight,
   CreditCard,
   FileSignature,
+  FileSpreadsheet,
   FileText,
   HandCoins,
   History,
@@ -44,6 +45,7 @@ const groups = [
     links: [
       { to: "/invoices", label: "Invoices", icon: FileText },
       { to: "/quotations", label: "Quotations", icon: FileSignature },
+      { to: "/reports/gstr1", label: "GSTR-1 report", icon: FileSpreadsheet },
       { to: "/customers", label: "Customers", icon: Users },
       {
         to: "/companies",
