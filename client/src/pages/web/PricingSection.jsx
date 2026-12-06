@@ -17,6 +17,9 @@ const formatPrice = (amount, currency) =>
 const featureName = (feature) =>
   typeof feature === "string" ? feature : feature?.name || feature?.label;
 
+// The plan shown as "Most popular", in the dark card.
+const FEATURED = "PRO";
+
 export default function PricingSection() {
   const [plans, setPlans] = useState(null);
   const [annual, setAnnual] = useState(false);
@@ -44,21 +47,27 @@ export default function PricingSection() {
   }, [load]);
 
   return (
-    <section id="pricing" className="bg-white px-5 py-20 lg:py-24">
+    <section
+      id="pricing"
+      className="scroll-mt-24 border-t border-slate-200 bg-white px-4 py-20 sm:px-6 md:py-28"
+    >
       <div className="mx-auto max-w-6xl">
         <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h2 className="text-3xl font-bold tracking-tight text-brand-950">
-              Plans and prices
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-brand-600">
+              Pricing
+            </p>
+            <h2 className="text-3xl font-bold tracking-tight text-brand-950 md:text-4xl">
+              Simple plans. Clear prices.
             </h2>
             <p className="mt-2 text-slate-600">
-              Start with a 7-day free trial.
+              Start with a 7-day free trial. No card needed.
             </p>
           </div>
           <div
             role="group"
             aria-label="Billing period"
-            className="inline-flex self-start rounded-lg bg-slate-100 p-1"
+            className="inline-flex self-start rounded-lg border border-slate-200 bg-slate-50 p-1 sm:self-auto"
           >
             {[
               ["Monthly", false],
@@ -71,8 +80,8 @@ export default function PricingSection() {
                 onClick={() => setAnnual(value)}
                 className={`min-h-11 rounded-md px-5 text-sm font-semibold ${
                   annual === value
-                    ? "bg-white text-brand-900 shadow-sm"
-                    : "text-slate-700"
+                    ? "bg-white text-brand-950 shadow-sm"
+                    : "text-slate-600 hover:text-brand-950"
                 }`}
               >
                 {label}
@@ -81,7 +90,7 @@ export default function PricingSection() {
           </div>
         </div>
 
-        <div className="mt-10">
+        <div className="mt-12">
           {error && (
             <ErrorMessage onRetry={load}>
               We couldn&apos;t load the plans.
@@ -96,51 +105,95 @@ export default function PricingSection() {
             </p>
           )}
 
-          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid items-stretch gap-6 md:grid-cols-2 lg:grid-cols-3">
             {(plans || []).map((plan) => {
               const price = Number(
                 annual ? plan.annual_price : plan.monthly_price,
               );
               const theme = getPlanTheme(plan.plan_key);
               const saving = annual ? getYearlySaving(plan) : 0;
+              const featured =
+                String(plan.plan_key || "").toUpperCase() === FEATURED;
+              const Icon = theme.icon;
 
               return (
                 <article
                   key={plan.id}
-                  className="relative flex flex-col overflow-hidden rounded-xl border border-slate-200 p-6 pt-8"
+                  className={`flex h-full flex-col rounded-xl p-6 ${
+                    featured
+                      ? "border border-brand-800 bg-brand-950 text-white shadow-xl"
+                      : "border border-slate-200 bg-white"
+                  }`}
                 >
-                  <div
-                    className={`absolute inset-x-0 top-0 h-1.5 ${theme.bar}`}
-                  />
-                  <h3>
-                    <PlanBadge
-                      planKey={plan.plan_key}
-                      name={plan.name}
-                      large
-                    />
-                  </h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3>
+                      {featured ? (
+                        <span className="inline-flex items-center gap-1.5 text-xl font-bold tracking-tight">
+                          <Icon
+                            size={22}
+                            className="text-marigold-400"
+                            aria-hidden="true"
+                          />
+                          {plan.name}
+                        </span>
+                      ) : (
+                        <PlanBadge
+                          planKey={plan.plan_key}
+                          name={plan.name}
+                          large
+                        />
+                      )}
+                    </h3>
+                    {featured && (
+                      <span className="rounded-full bg-marigold-400 px-2.5 py-0.5 text-xs font-semibold text-brand-950">
+                        Most popular
+                      </span>
+                    )}
+                  </div>
                   {plan.description && (
-                    <p className="mt-1 text-sm text-slate-600">
+                    <p
+                      className={`mt-1 text-sm ${
+                        featured ? "text-brand-200" : "text-slate-600"
+                      }`}
+                    >
                       {plan.description}
                     </p>
                   )}
-                  <p className="mt-5 text-3xl font-bold tracking-tight text-brand-950">
-                    {price > 0
-                      ? formatPrice(price, plan.currency)
-                      : "Price not available"}
-                    {price > 0 && (
-                      <span className="text-base font-normal text-slate-600">
-                        {annual ? " / year" : " / month"}
-                      </span>
-                    )}
-                  </p>
-                  {saving > 0 && (
-                    <p className="mt-1 text-sm text-slate-600">
-                      Save {formatPrice(saving, plan.currency)} compared with
-                      paying monthly
+                  <div
+                    className={`mt-5 border-b pb-5 ${
+                      featured ? "border-brand-800" : "border-slate-200"
+                    }`}
+                  >
+                    <p className="text-3xl font-bold tracking-tight tabular-nums">
+                      {price > 0
+                        ? formatPrice(price, plan.currency)
+                        : "Price not available"}
+                      {price > 0 && (
+                        <span
+                          className={`text-base font-normal ${
+                            featured ? "text-brand-200" : "text-slate-600"
+                          }`}
+                        >
+                          {annual ? " / year" : " / month"}
+                        </span>
+                      )}
                     </p>
-                  )}
-                  <ul className="mt-6 flex-1 space-y-3 text-sm text-slate-700">
+                    {saving > 0 && (
+                      <p
+                        className={`mt-1 text-sm ${
+                          featured ? "text-marigold-300" : "text-emerald-700"
+                        }`}
+                      >
+                        Save {formatPrice(saving, plan.currency)} compared
+                        with paying monthly
+                      </p>
+                    )}
+                  </div>
+                  <ul
+                    className={`mb-8 mt-6 flex-1 space-y-2.5 text-sm ${
+                      featured ? "text-white" : "text-slate-700"
+                    }`}
+                  >
                     {[
                       ...getPlanLimits(plan).map(
                         ({ label, value }) => `${label}: ${value}`,
@@ -154,7 +207,9 @@ export default function PricingSection() {
                         <li key={feature} className="flex gap-2.5">
                           <Check
                             size={18}
-                            className={`mt-0.5 shrink-0 ${theme.text}`}
+                            className={`mt-0.5 shrink-0 ${
+                              featured ? "text-marigold-400" : theme.text
+                            }`}
                             aria-hidden="true"
                           />
                           {feature}
@@ -163,7 +218,10 @@ export default function PricingSection() {
                   </ul>
                   <Link
                     to={signedIn ? "/subscription" : "/register"}
-                    className={buttonClass("secondary", "mt-8 w-full")}
+                    className={buttonClass(
+                      featured ? "accent" : "secondary",
+                      "mt-auto w-full",
+                    )}
                   >
                     {signedIn ? "View subscription" : "Start free trial"}
                   </Link>
