@@ -14,6 +14,7 @@ import {
   QrCode,
   ReceiptText,
   ShieldCheck,
+  Smartphone,
   Split,
   Users,
 } from "lucide-react";
@@ -486,6 +487,31 @@ function FeatureCard({ icon: Icon, title, text, tone = "light", className = "", 
   );
 }
 
+const stores = ["Google Play", "App Store"];
+
+/**
+ * The phone app isn't in either store yet, so these aren't links. When it
+ * is, give each store its link here.
+ */
+function AppBadges({ className = "" }) {
+  return (
+    <div className={`flex flex-wrap items-center gap-2.5 ${className}`}>
+      {stores.map((store) => (
+        <span
+          key={store}
+          className="inline-flex min-h-12 items-center gap-2.5 rounded-lg border border-brand-800 bg-brand-900 px-3.5 py-1.5 text-white"
+        >
+          <Smartphone size={20} className="text-marigold-400" aria-hidden="true" />
+          <span className="leading-tight">
+            <span className="block text-[11px] text-brand-200">Coming soon to</span>
+            <span className="block text-sm font-semibold">{store}</span>
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function AgentIcon() {
   return (
     <span className="text-marigold-400">
@@ -533,6 +559,12 @@ export default function LandingPage() {
                 <ShieldCheck size={18} className="text-marigold-400" aria-hidden="true" />
                 No card needed · Built for GST and UPI
               </p>
+              <div className="pt-2">
+                <p className="mb-2 text-sm text-brand-200">
+                  Phone apps for Android and iPhone are on the way.
+                </p>
+                <AppBadges />
+              </div>
             </div>
             <div className="lg:col-span-7">
               <HeroDashboard />
@@ -774,6 +806,7 @@ export default function LandingPage() {
                 Bills, payments, customer balances and reminders for shops and
                 small businesses in India.
               </p>
+              <AppBadges className="pt-2" />
             </div>
             <nav aria-label="Footer" className="flex flex-col gap-2.5 text-sm md:col-span-4">
               <p className="text-xs font-semibold uppercase tracking-wider">Product</p>
