@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowDownToLine, Boxes, CheckCircle2, ChevronRight, History,
-  Package, RefreshCw, Search, AlertTriangle, ClipboardList,
+  Package, RefreshCw, AlertTriangle, ClipboardList, Truck, X,
 } from "lucide-react";
 import api from "../services/api";
 import PendingSave from "../components/PendingSave";
@@ -24,8 +24,6 @@ const initialForm = {
   product_id: "",
   quantity: "",
   unit_cost: "",
-  supplier_mode: "existing",
-  customer_id: "",
   supplier_name: "",
   supplier_phone: "",
   reference: "",
@@ -33,26 +31,57 @@ const initialForm = {
   notes: "",
 };
 
+// Suppliers aren't customers. They're saved in each Stock In's notes, as
+// "Supplier: name | Phone: number", so the list comes from earlier entries.
+// The phone app writes "Supplier: name and phone" on one line.
+function readSuppliers(movements) {
+  const found = new Map();
+
+  for (const movement of movements) {
+    const line = String(movement.notes || "")
+      .split("\n")
+      .find((text) => text.startsWith("Supplier:"));
+    if (!line) continue;
+
+    const [namePart, phonePart] = line.slice("Supplier:".length).split("| Phone:");
+    const name = namePart.trim();
+    if (!name) continue;
+
+    const key = name.toLowerCase();
+    // The list is newest first, so keep the latest phone number.
+    if (!found.has(key)) {
+      found.set(key, { name, phone: (phonePart || "").trim(), count: 0 });
+    }
+    found.get(key).count += 1;
+  }
+
+  return [...found.values()];
+}
+
 export default function StockIn() {
   const [products, setProducts] = useState([]);
-  const [customers, setCustomers] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
   const [form, setForm] = useState(initialForm);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [search, setSearch] = useState("");
   const [result, setResult] = useState(null);
 
   const loadOptions = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const [productResponse, customerResponse] = await Promise.all([
+      const [productResponse, movementResponse] = await Promise.all([
         api.get("/stock/products", {
           params: { page: 1, limit: 100, include_inactive: "false" },
         }),
-        api.get("/customers"),
+        // The page still works without earlier suppliers.
+        api
+          .get("/stock/movements", {
+            params: { movement_type: "STOCK_IN", page: 1, limit: 100 },
+          })
+          .catch(() => null),
       ]);
 
       if (!productResponse.data?.success || !Array.isArray(productResponse.data?.data)) {
@@ -60,17 +89,14 @@ export default function StockIn() {
       }
       setProducts(productResponse.data.data);
 
-      const customerData = customerResponse.data?.data;
-      if (!Array.isArray(customerData)) {
-        throw new Error("Unexpected customers API response.");
-      }
-      setCustomers(customerData);
+      const movements = movementResponse?.data?.data;
+      setSuppliers(Array.isArray(movements) ? readSuppliers(movements) : []);
     } catch (err) {
       console.error("Stock In options load error:", err);
       setError(
         err.response?.data?.message ||
           err.message ||
-          "Could not load products and customers.",
+          "Could not load products.",
       );
     } finally {
       setLoading(false);
@@ -85,17 +111,22 @@ export default function StockIn() {
     (product) => String(product.id) === String(form.product_id),
   );
 
-  const filteredCustomers = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return customers.slice(0, 30);
-    return customers
-      .filter((customer) =>
-        [customer.name, customer.phone, customer.email].some((value) =>
-          String(value || "").toLowerCase().includes(query),
-        ),
-      )
-      .slice(0, 50);
-  }, [customers, search]);
+  // Earlier suppliers that match what's typed, to pick from.
+  const supplierMatches = useMemo(() => {
+    const query = form.supplier_name.trim().toLowerCase();
+    const list = query
+      ? suppliers.filter(
+          (supplier) =>
+            supplier.name.toLowerCase().includes(query) ||
+            supplier.phone.includes(query),
+        )
+      : suppliers;
+    return list.slice(0, 8);
+  }, [suppliers, form.supplier_name]);
+  const chosenSupplier = suppliers.find(
+    (supplier) =>
+      supplier.name.toLowerCase() === form.supplier_name.trim().toLowerCase(),
+  );
 
   const setField = (name, value) =>
     setForm((current) => ({ ...current, [name]: value }));
@@ -103,7 +134,6 @@ export default function StockIn() {
   // Clear the form, so the same change can't be saved again.
   const finishCheck = async () => {
     setForm(initialForm);
-    setSearch("");
     setResult(null);
     await loadOptions();
     setSuccess("The earlier stock change is saved.");
@@ -116,15 +146,9 @@ export default function StockIn() {
     setSuccess("");
     setResult(null);
 
-    const supplier = form.supplier_mode === "existing"
-      ? customers.find((customer) => String(customer.id) === String(form.customer_id))
-      : null;
-
-    const supplierDetails = form.supplier_mode === "existing"
-      ? supplier
-        ? `Supplier: ${supplier.name}${supplier.phone ? ` | Phone: ${supplier.phone}` : ""}`
-        : ""
-      : `Supplier: ${form.supplier_name.trim()}${form.supplier_phone.trim() ? ` | Phone: ${form.supplier_phone.trim()}` : ""}`;
+    const supplierDetails = form.supplier_name.trim()
+      ? `Supplier: ${form.supplier_name.trim()}${form.supplier_phone.trim() ? ` | Phone: ${form.supplier_phone.trim()}` : ""}`
+      : "";
 
     const referenceDetails = form.reference.trim()
       ? `Reference: ${form.reference.trim()}`
@@ -156,7 +180,6 @@ export default function StockIn() {
       setResult(response.data.data || null);
       setSuccess(response.data.message || "Stock added successfully.");
       setForm(initialForm);
-      setSearch("");
       await loadOptions();
     } catch (err) {
       console.error("Stock In submit error:", err);
@@ -240,7 +263,7 @@ export default function StockIn() {
                   <option value="">{loading ? "Loading products..." : "Select a product"}</option>
                   {products.map((product) => (
                     <option key={product.id} value={product.id}>
-                      {product.name}{product.sku ? ` · ${product.sku}` : ""} · Current: ${" "}{Number(product.stock_quantity || 0)} {product.unit}
+                      {product.name}{product.sku ? ` · ${product.sku}` : ""} · Current: {Number(product.stock_quantity || 0)} {product.unit}
                     </option>
                   ))}
                 </select>
@@ -259,46 +282,76 @@ export default function StockIn() {
             </div>
 
             <div className="rounded-xl border border-slate-200 p-4">
-              <h3 className="text-sm font-semibold text-slate-800">Supplier Details</h3>
-              <p className="mt-1 text-xs text-slate-500">Choose an existing customer record or enter supplier details manually.</p>
-              <div className="mt-3 flex flex-wrap gap-4">
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
-                  <input type="radio" name="supplier_mode" checked={form.supplier_mode === "existing"} onChange={() => setField("supplier_mode", "existing")} />
-                  Select from Customers
+              <div className="flex items-center gap-2">
+                <Truck size={16} className="text-slate-500" />
+                <h3 className="text-sm font-semibold text-slate-800">Supplier (optional)</h3>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">
+                Who you bought this stock from. Type a new supplier, or pick one you used before.
+              </p>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-600">Supplier name</span>
+                  <div className="relative">
+                    <input
+                      maxLength={150}
+                      value={form.supplier_name}
+                      onChange={(e) => setField("supplier_name", e.target.value)}
+                      className={`${inputClass} ${form.supplier_name ? "pr-9" : ""}`}
+                      placeholder="Supplier or wholesaler name"
+                      autoComplete="off"
+                    />
+                    {form.supplier_name && (
+                      <button
+                        type="button"
+                        onClick={() => setForm((current) => ({ ...current, supplier_name: "", supplier_phone: "" }))}
+                        aria-label="Clear supplier"
+                        className="absolute right-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
                 </label>
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
-                  <input type="radio" name="supplier_mode" checked={form.supplier_mode === "manual"} onChange={() => setField("supplier_mode", "manual")} />
-                  Enter manually
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-600">Supplier phone</span>
+                  <input maxLength={30} value={form.supplier_phone} onChange={(e) => setField("supplier_phone", e.target.value)} className={inputClass} placeholder="Optional phone number" />
                 </label>
               </div>
 
-              {form.supplier_mode === "existing" ? (
-                <div className="mt-4 space-y-2">
-                  <div className="relative">
-                    <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input value={search} onChange={(e) => setSearch(e.target.value)} className={`${inputClass} pl-9`} placeholder="Search customer name, phone or email..." />
-                  </div>
-                  <select value={form.customer_id} onChange={(e) => setField("customer_id", e.target.value)} className={inputClass}>
-                    <option value="">No supplier selected (optional)</option>
-                    {filteredCustomers.map((customer) => (
-                      <option key={customer.id} value={customer.id}>
-                        {customer.name}{customer.phone ? ` · ${customer.phone}` : ""}
-                      </option>
+              {suppliers.length > 0 && !chosenSupplier && supplierMatches.length > 0 && (
+                <div className="mt-3">
+                  <p className="mb-2 text-xs font-semibold text-slate-500">
+                    {form.supplier_name.trim() ? "Matching suppliers" : "Suppliers you used before"}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {supplierMatches.map((supplier) => (
+                      <button
+                        key={supplier.name}
+                        type="button"
+                        onClick={() =>
+                          setForm((current) => ({
+                            ...current,
+                            supplier_name: supplier.name,
+                            supplier_phone: supplier.phone,
+                          }))
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                      >
+                        <Truck size={13} />
+                        {supplier.name}
+                        {supplier.phone && <span className="font-normal text-slate-400">· {supplier.phone}</span>}
+                      </button>
                     ))}
-                  </select>
-                  <p className="text-xs text-slate-400">{customers.length} customer records loaded. Supplier selection is optional.</p>
+                  </div>
                 </div>
-              ) : (
-                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="block">
-                    <span className="mb-1.5 block text-xs font-semibold text-slate-600">Supplier Name</span>
-                    <input maxLength={150} value={form.supplier_name} onChange={(e) => setField("supplier_name", e.target.value)} className={inputClass} placeholder="Supplier / vendor name" />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1.5 block text-xs font-semibold text-slate-600">Supplier Phone</span>
-                    <input maxLength={30} value={form.supplier_phone} onChange={(e) => setField("supplier_phone", e.target.value)} className={inputClass} placeholder="Optional phone number" />
-                  </label>
-                </div>
+              )}
+              {chosenSupplier && (
+                <p className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                  <CheckCircle2 size={14} />
+                  Supplier used before, on {chosenSupplier.count} earlier Stock In{chosenSupplier.count === 1 ? "" : "s"}.
+                </p>
               )}
             </div>
 
@@ -341,8 +394,8 @@ export default function StockIn() {
             </ol>
           </div>
           <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-800">
-            <p className="font-semibold">Supplier/reference storage note</p>
-            <p className="mt-1">The current stock movement API has only reason and notes fields for this metadata. Supplier and bill reference are recorded in movement notes; they are not yet linked as structured supplier records. The movement timestamp is generated by the database.</p>
+            <p className="font-semibold">About suppliers</p>
+            <p className="mt-1">Suppliers are kept apart from your customers. The supplier and bill number are saved in the Stock In&apos;s notes, and suppliers from your last 100 Stock Ins are offered to pick from.</p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-800"><History size={16} className="text-slate-500" /> Stock history</div>
