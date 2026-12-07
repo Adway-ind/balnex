@@ -5,6 +5,7 @@ import {
   Package, RefreshCw, AlertTriangle, ClipboardList, Truck, X,
 } from "lucide-react";
 import api from "../services/api";
+import { isWholeOnly, loadAllProducts } from "../lib/products";
 import PendingSave from "../components/PendingSave";
 import { saveSafely } from "../lib/safeSave";
 
@@ -23,7 +24,8 @@ const tabs = [
 const initialForm = {
   product_id: "",
   quantity: "",
-  unit_cost: "",
+  cost_mode: "unit",
+  cost: "",
   supplier_name: "",
   supplier_phone: "",
   reference: "",
@@ -72,10 +74,8 @@ export default function StockIn() {
     setLoading(true);
     setError("");
     try {
-      const [productResponse, movementResponse] = await Promise.all([
-        api.get("/stock/products", {
-          params: { page: 1, limit: 100, include_inactive: "false" },
-        }),
+      const [productList, movementResponse] = await Promise.all([
+        loadAllProducts(),
         // The page still works without earlier suppliers.
         api
           .get("/stock/movements", {
@@ -84,10 +84,7 @@ export default function StockIn() {
           .catch(() => null),
       ]);
 
-      if (!productResponse.data?.success || !Array.isArray(productResponse.data?.data)) {
-        throw new Error("Unexpected products API response.");
-      }
-      setProducts(productResponse.data.data);
+      setProducts(productList);
 
       const movements = movementResponse?.data?.data;
       setSuppliers(Array.isArray(movements) ? readSuppliers(movements) : []);
@@ -128,6 +125,29 @@ export default function StockIn() {
       supplier.name.toLowerCase() === form.supplier_name.trim().toLowerCase(),
   );
 
+  // The cost of one item, worked out the same way as the server.
+  const quantityNumber = Number(form.quantity);
+  const costNumber = Number(form.cost);
+  const costReady =
+    form.cost !== "" && Number.isFinite(costNumber) && costNumber >= 0 &&
+    form.quantity !== "" && Number.isFinite(quantityNumber) && quantityNumber > 0;
+  const costOfOne = !costReady
+    ? null
+    : form.cost_mode === "total"
+      ? Number((costNumber / quantityNumber).toFixed(4))
+      : costNumber;
+  const totalPaid = !costReady
+    ? null
+    : form.cost_mode === "total"
+      ? costNumber
+      : costNumber * quantityNumber;
+  const sellingPrice = Number(selectedProduct?.selling_price || 0);
+  // Buying for more than the selling price usually means a pack price or the
+  // total was typed as the cost of one item.
+  const costLooksWrong =
+    costOfOne !== null && sellingPrice > 0 && costOfOne > sellingPrice;
+  const unitName = selectedProduct?.unit || "item";
+
   const setField = (name, value) =>
     setForm((current) => ({ ...current, [name]: value }));
 
@@ -167,7 +187,9 @@ export default function StockIn() {
         body: {
           product_id: Number(form.product_id),
           quantity: form.quantity,
-          unit_cost: form.unit_cost,
+          ...(form.cost_mode === "total"
+            ? { total_cost: form.cost }
+            : { unit_cost: form.cost }),
           reason: form.reason.trim(),
           notes: notes || null,
         },
@@ -249,7 +271,7 @@ export default function StockIn() {
                   <p className="font-semibold">{success}</p>
                   {result && (
                     <p className="mt-1 text-xs">
-                      Previous: {Number(result.quantity_before).toLocaleString("en-IN")} · Added: {Number(result.quantity_added_or_removed).toLocaleString("en-IN")} · New balance: {Number(result.quantity_after).toLocaleString("en-IN")} · Average cost: ₹{Number(result.average_cost).toFixed(2)}
+                      Previous: {Number(result.quantity_before).toLocaleString("en-IN")} · Added: {Number(result.quantity_added_or_removed).toLocaleString("en-IN")} · New balance: {Number(result.quantity_after).toLocaleString("en-IN")} · {result.unit_cost !== undefined ? <>Cost of one: ₹{Number(result.unit_cost).toLocaleString("en-IN", { maximumFractionDigits: 4 })} · </> : null}Average cost: ₹{Number(result.average_cost).toLocaleString("en-IN", { maximumFractionDigits: 4 })}
                     </p>
                   )}
                 </div>
@@ -271,15 +293,65 @@ export default function StockIn() {
 
               <label className="block">
                 <span className="mb-1.5 block text-xs font-semibold text-slate-600">Quantity Received *</span>
-                <input required type="number" min="0.001" step="0.001" value={form.quantity} onChange={(e) => setField("quantity", e.target.value)} className={inputClass} placeholder="e.g. 25" />
-                {selectedProduct && <span className="mt-1 block text-xs text-slate-400">Unit: {selectedProduct.unit}</span>}
+                <input required type="number" min={isWholeOnly(selectedProduct) ? "1" : "0.001"} step={isWholeOnly(selectedProduct) ? "1" : "0.001"} value={form.quantity} onChange={(e) => setField("quantity", e.target.value)} className={inputClass} placeholder="e.g. 25" />
+                {selectedProduct && <span className="mt-1 block text-xs text-slate-400">Unit: {selectedProduct.unit}{isWholeOnly(selectedProduct) ? " · whole numbers only" : ""}</span>}
               </label>
 
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-semibold text-slate-600">Purchase Cost per Unit (₹) *</span>
-                <input required type="number" min="0" step="0.01" value={form.unit_cost} onChange={(e) => setField("unit_cost", e.target.value)} className={inputClass} placeholder="e.g. 180.00" />
-              </label>
+              <div className="block">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-600">Purchase cost (₹) *</span>
+                  <div role="radiogroup" aria-label="How to enter the cost" className="inline-flex rounded-lg bg-slate-100 p-0.5">
+                    {[
+                      ["unit", `For one ${unitName}`],
+                      ["total", "Total paid"],
+                    ].map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="radio"
+                        aria-checked={form.cost_mode === mode}
+                        onClick={() => setField("cost_mode", mode)}
+                        className={`rounded-md px-2 py-1 text-[11px] font-semibold ${form.cost_mode === mode ? "bg-white text-blue-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  required
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.cost}
+                  onChange={(e) => setField("cost", e.target.value)}
+                  className={inputClass}
+                  placeholder={form.cost_mode === "total" ? "Whole bill for this item, e.g. 5000" : "e.g. 180.00"}
+                  aria-describedby="stock-in-cost-help"
+                />
+                <span id="stock-in-cost-help" className="mt-1 block text-xs text-slate-400">
+                  {costOfOne === null
+                    ? form.cost_mode === "total"
+                      ? "Bought a pack or box? Enter the quantity in the unit you sell, and the total you paid."
+                      : `What you paid for one ${unitName}.`
+                    : form.cost_mode === "total"
+                      ? `One ${unitName} costs ₹${costOfOne.toLocaleString("en-IN", { maximumFractionDigits: 4 })}`
+                      : `Total paid ₹${totalPaid.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`}
+                </span>
+              </div>
             </div>
+
+            {costLooksWrong && (
+              <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                <AlertTriangle size={17} className="mt-0.5 shrink-0" />
+                <p>
+                  One {unitName} would cost ₹{costOfOne.toLocaleString("en-IN", { maximumFractionDigits: 4 })}, more than its selling price of ₹{sellingPrice.toLocaleString("en-IN")}.
+                  {form.cost_mode === "unit"
+                    ? " If this is what you paid for the whole lot or a pack, choose Total paid."
+                    : " Check the quantity is in the unit you sell, such as sheets rather than packs."}
+                </p>
+              </div>
+            )}
 
             <div className="rounded-xl border border-slate-200 p-4">
               <div className="flex items-center gap-2">
@@ -388,7 +460,7 @@ export default function StockIn() {
             </div>
             <ol className="mt-4 space-y-3 text-xs leading-5 text-slate-600">
               <li className="flex gap-2"><span className="font-bold text-blue-600">1.</span> Select the product being received.</li>
-              <li className="flex gap-2"><span className="font-bold text-blue-600">2.</span> Enter quantity and actual purchase cost per unit.</li>
+              <li className="flex gap-2"><span className="font-bold text-blue-600">2.</span> Enter the quantity in the unit you sell, and the cost of one item or the total you paid.</li>
               <li className="flex gap-2"><span className="font-bold text-blue-600">3.</span> Add supplier and bill reference details if available.</li>
               <li className="flex gap-2"><span className="font-bold text-blue-600">4.</span> Save. Stock quantity and weighted average cost are updated in one database transaction.</li>
             </ol>

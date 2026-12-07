@@ -47,9 +47,9 @@ export const getInvoiceTypes = (registration) => TYPES[registration] || [];
 
 export const getBillReasons = (registration) => REASONS[registration] || [];
 
-// Only for adding up quantities, which have up to 2 decimal places.
+// Only for adding up quantities, which have up to 3 decimal places.
 const roundQuantity = (value) =>
-  Math.round((value + Number.EPSILON) * 100) / 100;
+  Math.round((value + Number.EPSILON) * 1000) / 1000;
 
 export const newLine = (kind = "") => ({
   key: `${Date.now()}-${Math.random()}`,
@@ -163,12 +163,12 @@ export function checkInvoice(form, context, totals) {
     if (line.description.trim().length > 255) {
       return `The description for ${name} is too long.`;
     }
-    // Invoices save quantities with up to 2 decimal places.
+    // Invoices save quantities with up to 3 decimal places, the same as stock.
     if (
-      !/^\d{1,8}(\.\d{1,2})?$/.test(String(line.quantity).trim()) ||
+      !/^\d{1,8}(\.\d{1,3})?$/.test(String(line.quantity).trim()) ||
       Number(line.quantity) <= 0
     ) {
-      return `Enter a quantity above 0 for ${name}, with up to 2 decimal places.`;
+      return `Enter a quantity above 0 for ${name}, with up to 3 decimal places.`;
     }
     if (!isMoney(line.price)) return `Enter a valid price for ${name}.`;
     if (line.hsn && !/^(\d{4}|\d{6}|\d{8})$/.test(line.hsn.trim())) {

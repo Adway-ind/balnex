@@ -13,7 +13,7 @@ import {
   RefreshCw,
   XCircle,
 } from "lucide-react";
-import api from "../services/api";
+import { isWholeOnly, loadAllProducts } from "../lib/products";
 import PendingSave from "../components/PendingSave";
 import { saveSafely } from "../lib/safeSave";
 
@@ -56,13 +56,7 @@ export default function StockOut() {
     setLoading(true);
     setError("");
     try {
-      const response = await api.get("/stock/products", {
-        params: { page: 1, limit: 100, include_inactive: "false" },
-      });
-      if (!response.data?.success || !Array.isArray(response.data?.data)) {
-        throw new Error(response.data?.message || "Unexpected products API response.");
-      }
-      setProducts(response.data.data);
+      setProducts(await loadAllProducts());
     } catch (err) {
       console.error("Stock Out products load error:", err);
       setError(
@@ -315,7 +309,7 @@ export default function StockOut() {
                   type="number"
                   min="0.001"
                   max={available > 0 ? available : undefined}
-                  step="0.001"
+                  step={isWholeOnly(selectedProduct) ? "1" : "0.001"}
                   value={quantity}
                   onChange={(event) => setQuantity(event.target.value)}
                   className={inputClass}
@@ -325,6 +319,7 @@ export default function StockOut() {
                 {selectedProduct && (
                   <span className="mt-1 block text-xs text-slate-400">
                     Entered in {selectedProduct.unit}
+                    {isWholeOnly(selectedProduct) ? " · whole numbers only" : ""}
                   </span>
                 )}
                 {exceedsAvailable && (

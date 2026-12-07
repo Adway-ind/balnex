@@ -104,6 +104,12 @@ test("quantity times price is exact", () => {
     [1.15, 1.1, 1.27],
     [0.35, 0.1, 0.04],
     [2.5, 33.33, 83.33],
+    // Items sold by weight or length have 3 decimal places.
+    [0.125, 80, 10],
+    [2.375, 33.33, 79.16],
+    [0.005, 3, 0.02],
+    [1.333, 0.01, 0.01],
+    [0.001, 0.01, 0],
   ]) {
     assert.equal(
       calculate([taxed(price, 0, quantity)]).lines[0].gross,
@@ -567,7 +573,7 @@ test("unfinished items and discounts don't break the preview", async (t) => {
       [],
       "text",
       { ...service(1, 100), quantity: null },
-      { ...service(1, 100), quantity: 1.234 },
+      { ...service(1, 100), quantity: 1.2345 },
       { ...service(1, 100), unit_price: -5 },
       { ...service(1, 100), unit_price: "1e9" },
     ],

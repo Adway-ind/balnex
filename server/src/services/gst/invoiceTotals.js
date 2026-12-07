@@ -3,6 +3,8 @@
 
 const toPaise = (value) => BigInt(Math.round(Number(value) * 100));
 const toRupees = (paise) => Number(paise) / 100;
+// Quantities have up to 3 decimal places, for items sold by weight or length.
+const toThousandths = (value) => BigInt(Math.round(Number(value) * 1000));
 
 /** Divide two amounts. An exact half is rounded up. Neither can be negative. */
 const divide = (amount, by) => (2n * amount + by) / (2n * by);
@@ -34,12 +36,12 @@ function getLineTax(taxable, rate, taxType) {
  * website and app must show these amounts, not calculate their own.
  *
  * Each line has `quantity`, `unitPrice`, `taxRate` and `taxTreatment`. Amounts
- * are in rupees with up to 2 decimal places. The discount is for the whole
+ * are in rupees with up to 2 decimal places, and quantities have up to 3. The discount is for the whole
  * invoice, can't be more than the subtotal, and is taken off before GST.
  */
 function calculateInvoiceTotals({ lines, discount, taxType }) {
   const gross = lines.map((line) =>
-    divide(toPaise(line.quantity) * toPaise(line.unitPrice), 100n),
+    divide(toThousandths(line.quantity) * toPaise(line.unitPrice), 1000n),
   );
   const subtotal = gross.reduce((sum, amount) => sum + amount, 0n);
   const discountPaise = toPaise(discount);

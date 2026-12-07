@@ -4,7 +4,7 @@ import {
   AlertTriangle, ArrowDownToLine, ArrowUpFromLine, Boxes, CheckCircle2,
   ClipboardList, History, Package, RefreshCw, ChevronRight, Minus, Plus,
 } from "lucide-react";
-import api from "../services/api";
+import { isWholeOnly, loadAllProducts } from "../lib/products";
 import PendingSave from "../components/PendingSave";
 import { saveSafely } from "../lib/safeSave";
 
@@ -46,13 +46,7 @@ export default function StockAdjustments() {
     setLoading(true);
     setError("");
     try {
-      const response = await api.get("/stock/products", {
-        params: { page: 1, limit: 100, include_inactive: "false" },
-      });
-      if (!response.data?.success || !Array.isArray(response.data?.data)) {
-        throw new Error(response.data?.message || "Unexpected products API response.");
-      }
-      setProducts(response.data.data);
+      setProducts(await loadAllProducts());
     } catch (err) {
       console.error("Stock adjustment products load error:", err);
       setError(err.response?.data?.message || err.message || "Could not load products.");
@@ -221,7 +215,7 @@ export default function StockAdjustments() {
 
                 <label className="block">
                   <span className="mb-1.5 block text-xs font-semibold text-slate-600">Actual Counted Quantity *</span>
-                  <input required type="number" min="0" max="999999999999.999" step="0.001" value={actualQuantity} onChange={(event) => setActualQuantity(event.target.value)} className={inputClass} placeholder={`Enter physical count in ${product.unit}`} />
+                  <input required type="number" min="0" max="999999999999.999" step={isWholeOnly(product) ? "1" : "0.001"} value={actualQuantity} onChange={(event) => setActualQuantity(event.target.value)} className={inputClass} placeholder={`Enter physical count in ${product.unit}`} />
                   <span className="mt-1 block text-xs text-slate-400">Enter the total quantity physically available, not the difference.</span>
                 </label>
               </>

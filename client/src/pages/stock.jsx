@@ -24,6 +24,7 @@ import api from "../services/api";
 import PendingSave from "../components/PendingSave";
 import { PlanLimit } from "../components/PlanUsage";
 import { saveSafely } from "../lib/safeSave";
+import { isCountedUnit, isWholeOnly, UNIT_SUGGESTIONS } from "../lib/products";
 
 const money = (value) =>
   new Intl.NumberFormat("en-IN", {
@@ -43,6 +44,7 @@ const emptyForm = {
   category_id: "",
   description: "",
   unit: "pcs",
+  whole_numbers: true,
   purchase_price: "0",
   selling_price: "0",
   hsn_code: "",
@@ -106,6 +108,8 @@ export default function Stock() {
   const [overview, setOverview] = useState(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [overviewError, setOverviewError] = useState("");
+  // Missing until the API is updated, so don't show a wrong 0.
+  const inStockKnown = !overviewLoading && overview?.in_stock_count !== undefined;
 
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -119,6 +123,8 @@ export default function Stock() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [form, setForm] = useState(emptyForm);
+  // Once the whole-numbers box is changed by hand, the unit no longer sets it.
+  const [wholeTouched, setWholeTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
@@ -201,12 +207,14 @@ export default function Stock() {
   const openCreate = () => {
     setEditingProduct(null);
     setForm(emptyForm);
+    setWholeTouched(false);
     setFormError("");
     setModalOpen(true);
   };
 
   const openEdit = (product) => {
     setEditingProduct(product);
+    setWholeTouched(true);
     setForm({
       ...emptyForm,
       name: product.name || "",
@@ -214,6 +222,7 @@ export default function Stock() {
       category_id: product.category_id ? String(product.category_id) : "",
       description: product.description || "",
       unit: product.unit || "pcs",
+      whole_numbers: isWholeOnly(product),
       purchase_price: String(product.purchase_price ?? 0),
       selling_price: String(product.selling_price ?? 0),
       hsn_code: product.hsn_code || "",
@@ -311,6 +320,7 @@ export default function Stock() {
       category_id: form.category_id || null,
       description: form.description.trim() || null,
       unit: form.unit.trim(),
+      whole_numbers: form.whole_numbers,
       purchase_price: form.purchase_price,
       selling_price: form.selling_price,
       hsn_code: form.hsn_code.trim() || null,
@@ -431,7 +441,7 @@ export default function Stock() {
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Metric title="Active Products" value={overviewLoading ? "—" : qty(overview?.product_count)} caption="Available in product catalogue" icon={Package} tone="blue" />
-            <Metric title="Total Stock Units" value={overviewLoading ? "—" : qty(overview?.total_units)} caption="Current available quantity" icon={Boxes} tone="violet" />
+            <Metric title="Products in Stock" value={inStockKnown ? qty(overview.in_stock_count) : "—"} caption={inStockKnown ? `${qty(Math.max(0, Number(overview.product_count || 0) - Number(overview.in_stock_count)))} out of stock` : ""} icon={Boxes} tone="violet" />
             <Metric title="Inventory Value" value={overviewLoading ? "—" : money(overview?.stock_value)} caption="Based on weighted average cost" icon={CircleDollarSign} tone="green" />
           </div>
 
@@ -575,7 +585,7 @@ export default function Stock() {
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <Metric title="Total Products" value={overviewLoading ? "—" : qty(overview?.product_count)} caption="Active products in catalogue" icon={Package} tone="blue" />
-            <Metric title="Total Stock Units" value={overviewLoading ? "—" : qty(overview?.total_units)} caption="Current available quantity" icon={Boxes} tone="violet" />
+            <Metric title="Products in Stock" value={inStockKnown ? qty(overview.in_stock_count) : "—"} caption={inStockKnown ? `${qty(Math.max(0, Number(overview.product_count || 0) - Number(overview.in_stock_count)))} out of stock` : ""} icon={Boxes} tone="violet" />
             <Metric title="Stock Value" value={overviewLoading ? "—" : money(overview?.stock_value)} caption="Based on average purchase cost" icon={CircleDollarSign} tone="green" />
             <Metric title="Low Stock Items" value={overviewLoading ? "—" : qty(overview?.low_stock_count)} caption="At or below minimum stock level" icon={AlertTriangle} tone="amber" />
           </div>
@@ -680,7 +690,45 @@ export default function Stock() {
                   <Field label="Product Name *"><input required maxLength={150} value={form.name} onChange={(e) => updateField("name", e.target.value)} className={inputClass} placeholder="e.g. A4 Paper Ream" /></Field>
                   <Field label="SKU"><input maxLength={80} value={form.sku} onChange={(e) => updateField("sku", e.target.value)} className={inputClass} placeholder="Optional product code" /></Field>
                   <Field label="Category"><select value={form.category_id} onChange={(e) => updateField("category_id", e.target.value)} className={inputClass}><option value="">Uncategorized</option>{categories.filter((category) => Number(category.is_active) === 1).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></Field>
-                  <Field label="Unit *"><select required value={form.unit} onChange={(e) => updateField("unit", e.target.value)} className={inputClass}>{["pcs", "Nos", "kg", "g", "ltr", "ml", "m", "cm", "box", "pack", "set", "pair", "dozen"].map((unit) => <option key={unit} value={unit}>{unit}</option>)}</select></Field>
+                  <Field label="Unit *">
+                    <input
+                      required
+                      maxLength={30}
+                      list="stock-unit-suggestions"
+                      value={form.unit}
+                      onChange={(e) => {
+                        const unit = e.target.value;
+                        setForm((current) => ({
+                          ...current,
+                          unit,
+                          // A new product follows its unit until the box is changed by hand.
+                          ...(!editingProduct && !wholeTouched ? { whole_numbers: isCountedUnit(unit) } : {}),
+                        }));
+                      }}
+                      className={inputClass}
+                      placeholder="pcs, kg, sheet, ream…"
+                    />
+                    <datalist id="stock-unit-suggestions">
+                      {UNIT_SUGGESTIONS.map((unit) => <option key={unit} value={unit} />)}
+                    </datalist>
+                  </Field>
+                  <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      checked={form.whole_numbers}
+                      onChange={(e) => {
+                        setWholeTouched(true);
+                        updateField("whole_numbers", e.target.checked);
+                      }}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-slate-800">Whole numbers only</span>
+                      <span className="block text-xs text-slate-500">
+                        For items sold as pieces, boxes or bottles. Leave it off for items sold by weight, length or volume, such as 1.250 kg or 2.5 m.
+                      </span>
+                    </span>
+                  </label>
                   <Field label="Description" className="sm:col-span-2"><textarea rows={2} maxLength={2000} value={form.description} onChange={(e) => updateField("description", e.target.value)} className={inputClass} placeholder="Optional product description" /></Field>
                 </div>
               </div>
@@ -692,7 +740,7 @@ export default function Stock() {
                   <Field label="GST Rate (%)"><select value={form.gst_rate} onChange={(e) => updateField("gst_rate", e.target.value)} className={inputClass}>{["0", "0.1", "0.25", "3", "5", "12", "18", "28"].map((rate) => <option key={rate} value={rate}>{rate}%</option>)}</select></Field>
                   <Field label="HSN Code"><input maxLength={8} inputMode="numeric" value={form.hsn_code} onChange={(e) => updateField("hsn_code", e.target.value.replace(/\D/g, "").slice(0, 8))} className={inputClass} placeholder="4, 6 or 8 digits" /></Field>
                   <Field label="Supply Type"><select value={form.supply_type} onChange={(e) => updateField("supply_type", e.target.value)} className={inputClass}><option value="GOODS">Goods</option><option value="MIXED">Mixed</option></select></Field>
-                  <Field label="Minimum Stock Alert"><input type="number" min="0" step="0.001" value={form.minimum_stock} onChange={(e) => updateField("minimum_stock", e.target.value)} className={inputClass} /></Field>
+                  <Field label="Minimum Stock Alert"><input type="number" min="0" step={form.whole_numbers ? "1" : "0.001"} value={form.minimum_stock} onChange={(e) => updateField("minimum_stock", e.target.value)} className={inputClass} /></Field>
                 </div>
               </div>
               {!editingProduct && (
@@ -700,7 +748,7 @@ export default function Stock() {
                   <h3 className="mb-1 text-sm font-semibold text-slate-800">Opening Stock</h3>
                   <p className="mb-3 text-xs text-slate-500">Optional. This creates an opening stock movement in the inventory history.</p>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <Field label="Opening Quantity"><input type="number" min="0" step="0.001" value={form.opening_stock} onChange={(e) => updateField("opening_stock", e.target.value)} className={inputClass} /></Field>
+                    <Field label="Opening Quantity"><input type="number" min="0" step={form.whole_numbers ? "1" : "0.001"} value={form.opening_stock} onChange={(e) => updateField("opening_stock", e.target.value)} className={inputClass} /></Field>
                     <Field label="Opening Unit Cost (₹)"><input type="number" min="0" step="0.01" value={form.opening_cost} onChange={(e) => updateField("opening_cost", e.target.value)} className={inputClass} /></Field>
                   </div>
                 </div>

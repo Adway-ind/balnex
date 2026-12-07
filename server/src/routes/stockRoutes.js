@@ -39,6 +39,15 @@ function decimal(value, { allowZero = true, max = MAX_QTY, places = 3 } = {}) {
   return n;
 }
 
+// Read a yes/no setting. Returns undefined when it isn't one.
+function flag(value) {
+  if ([true, 1, "1", "true"].includes(value)) return 1;
+  if ([false, 0, "0", "false"].includes(value)) return 0;
+  return undefined;
+}
+
+const WHOLE_ONLY = "This product is sold in whole numbers only. Enter a quantity without decimals.";
+
 function textOrNull(value, maxLength) {
   if (value === undefined || value === null || value === "") return null;
   if (typeof value !== "string" || value.trim().length > maxLength) return undefined;
@@ -51,7 +60,7 @@ function sendError(res, status, message, code) {
 
 async function getOwnedProduct(conn, businessId, productId, lock = false) {
   const [rows] = await conn.execute(
-    `SELECT id, business_id, name, is_active
+    `SELECT id, business_id, name, is_active, whole_numbers
        FROM products
       WHERE id = ? AND business_id = ?
       LIMIT 1 ${lock ? "FOR UPDATE" : ""}`,
@@ -80,7 +89,7 @@ async function ensureBalance(conn, businessId, productId) {
 async function recordMovement(conn, data) {
   const {
     businessId, productId, movementType, quantity, before, after,
-    unitCost = 0, sourceType = null, sourceDocumentId = null,
+    unitCost = 0, totalCost, sourceType = null, sourceDocumentId = null,
     sourceItemId = null, adjustmentId = null, reason = null,
     notes = null, userId = null
   } = data;
@@ -92,7 +101,7 @@ async function recordMovement(conn, data) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       businessId, productId, movementType, quantity, before, after,
-      unitCost, Number((quantity * unitCost).toFixed(4)), sourceType,
+      unitCost, totalCost ?? Number((quantity * unitCost).toFixed(4)), sourceType,
       sourceDocumentId, sourceItemId, adjustmentId, reason, notes, userId
     ]
   );
@@ -107,6 +116,9 @@ router.get("/overview", async (req, res) => {
          COUNT(*) AS product_count,
          COALESCE(SUM(CASE WHEN sb.quantity <= p.minimum_stock THEN 1 ELSE 0 END), 0) AS low_stock_count,
          COALESCE(SUM(sb.quantity * sb.average_cost), 0) AS stock_value,
+         -- Adding kg to pieces means nothing, so screens show how many
+         -- products are in stock. total_units stays for older app versions.
+         COALESCE(SUM(CASE WHEN sb.quantity > 0 THEN 1 ELSE 0 END), 0) AS in_stock_count,
          COALESCE(SUM(sb.quantity), 0) AS total_units
        FROM products p
        LEFT JOIN stock_balances sb
@@ -231,7 +243,7 @@ router.patch("/categories/:id", requireActiveSubscription, async (req, res) => {
 
 const productSelect = `
   SELECT p.id, p.category_id, pc.name AS category_name, p.name, p.sku,
-         p.description, p.unit, p.purchase_price, p.selling_price,
+         p.description, p.unit, p.whole_numbers, p.purchase_price, p.selling_price,
          p.hsn_code, p.supply_type, p.gst_rate, p.minimum_stock, p.is_active,
          COALESCE(sb.quantity, 0) AS stock_quantity,
          COALESCE(sb.average_cost, 0) AS average_cost,
@@ -283,6 +295,7 @@ router.post("/products", protectRequest("CREATE_PRODUCT"), requireActiveSubscrip
   const sku = textOrNull(body.sku, 80);
   const description = textOrNull(body.description, 65535);
   const unit = typeof body.unit === "string" ? body.unit.trim() : "pcs";
+  const wholeNumbers = body.whole_numbers === undefined ? 0 : flag(body.whole_numbers);
   const purchasePrice = decimal(body.purchase_price ?? 0, { max: MAX_PRICE, places: 2 });
   const sellingPrice = decimal(body.selling_price ?? 0, { max: MAX_PRICE, places: 2 });
   const gstRate = decimal(body.gst_rate ?? 0, { max: 100, places: 2 });
@@ -295,12 +308,15 @@ router.post("/products", protectRequest("CREATE_PRODUCT"), requireActiveSubscrip
   const openingCost = decimal(body.opening_cost ?? body.purchase_price ?? 0, { max: MAX_PRICE, places: 2 });
 
   if (!name || name.length > 150 || sku === undefined || description === undefined ||
-      !unit || unit.length > 30 || purchasePrice === null || sellingPrice === null ||
+      !unit || unit.length > 30 || wholeNumbers === undefined || purchasePrice === null || sellingPrice === null ||
       gstRate === null || minimumStock === null || openingQty === null || openingCost === null ||
       (body.category_id && !categoryId) ||
       (hsnCode !== null && (hsnCode === undefined || !/^(?:\d{4}|\d{6}|\d{8})$/.test(hsnCode))) ||
       !["GOODS", "MIXED"].includes(supplyType)) {
     return sendError(res, 400, "Invalid product details. Check name, prices, GST, HSN, unit, category and opening stock.");
+  }
+  if (wholeNumbers && (!Number.isInteger(openingQty) || !Number.isInteger(minimumStock))) {
+    return sendError(res, 400, "This product is sold in whole numbers only, so its opening stock and low stock level can't have decimals.");
   }
 
   const conn = await pool.getConnection();
@@ -325,10 +341,10 @@ router.post("/products", protectRequest("CREATE_PRODUCT"), requireActiveSubscrip
     }
     const [insert] = await conn.execute(
       `INSERT INTO products
-        (business_id, category_id, name, sku, description, unit, purchase_price,
-         selling_price, hsn_code, supply_type, gst_rate, minimum_stock)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [businessId, categoryId, name, sku, description, unit, purchasePrice,
+        (business_id, category_id, name, sku, description, unit, whole_numbers,
+         purchase_price, selling_price, hsn_code, supply_type, gst_rate, minimum_stock)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [businessId, categoryId, name, sku, description, unit, wholeNumbers, purchasePrice,
        sellingPrice, hsnCode, supplyType, gstRate, minimumStock]
     );
     const productId = insert.insertId;
@@ -372,7 +388,7 @@ router.post("/products", protectRequest("CREATE_PRODUCT"), requireActiveSubscrip
 router.patch("/products/:id", requireActiveSubscription, async (req, res) => {
   const id = positiveId(req.params.id);
   if (!id) return sendError(res, 400, "Invalid product ID");
-  const allowed = ["category_id", "name", "sku", "description", "unit", "purchase_price",
+  const allowed = ["category_id", "name", "sku", "description", "unit", "whole_numbers", "purchase_price",
     "selling_price", "hsn_code", "supply_type", "gst_rate", "minimum_stock", "is_active"];
   const fields = allowed.filter((f) => Object.prototype.hasOwnProperty.call(req.body || {}, f));
   if (!fields.length) return sendError(res, 400, "Provide at least one product field to update");
@@ -407,6 +423,10 @@ router.patch("/products/:id", requireActiveSubscription, async (req, res) => {
         if (!cats.length) return sendError(res, 400, "Selected category is invalid or inactive");
       }
       updates.push("category_id = ?"); values.push(categoryId);
+    } else if (field === "whole_numbers") {
+      const on = flag(value);
+      if (on === undefined) return sendError(res, 400, "whole_numbers must be true or false");
+      updates.push("whole_numbers = ?"); values.push(on);
     } else if (field === "supply_type") {
       if (!["GOODS", "MIXED"].includes(value)) return sendError(res, 400, "supply_type must be GOODS or MIXED");
       updates.push("supply_type = ?"); values.push(value);
@@ -453,13 +473,22 @@ async function postStockMovement(req, res, movementType) {
   const quantity = decimal(req.body?.quantity, { allowZero: false, max: MAX_QTY, places: 3 });
   const reason = textOrNull(req.body?.reason, 500);
   const notes = textOrNull(req.body?.notes, 1000);
-  const unitCost = movementType === "STOCK_IN"
-    ? decimal(req.body?.unit_cost, { max: MAX_PRICE, places: 2 })
-    : null;
+  // Stock in takes the cost of one item, or the total paid. Shops that buy a
+  // pack and sell loose items know the total, and the cost of one sheet or
+  // gram can need more than 2 decimal places.
+  const hasTotal = movementType === "STOCK_IN" &&
+    req.body?.total_cost !== undefined && req.body?.total_cost !== null && req.body?.total_cost !== "";
+  const totalPaid = hasTotal ? decimal(req.body.total_cost, { max: MAX_PRICE, places: 2 }) : null;
+  let unitCost = null;
+  if (movementType === "STOCK_IN") {
+    unitCost = hasTotal
+      ? (totalPaid === null || quantity === null ? null : Number((totalPaid / quantity).toFixed(4)))
+      : decimal(req.body?.unit_cost, { max: MAX_PRICE, places: 2 });
+  }
   if (!productId || quantity === null || reason === undefined || notes === undefined ||
       (movementType === "STOCK_IN" && unitCost === null) ||
       (movementType === "STOCK_OUT" && !reason)) {
-    return sendError(res, 400, "Provide a valid product, positive quantity, reason and stock-in unit cost");
+    return sendError(res, 400, "Provide a valid product, positive quantity, reason and the cost of one item or the total paid");
   }
 
   const conn = await pool.getConnection();
@@ -471,6 +500,10 @@ async function postStockMovement(req, res, movementType) {
     if (!product || !product.is_active) {
       await conn.rollback();
       return sendError(res, 404, "Active product not found");
+    }
+    if (Number(product.whole_numbers) && !Number.isInteger(quantity)) {
+      await conn.rollback();
+      return sendError(res, 400, WHOLE_ONLY, "WHOLE_NUMBERS_ONLY");
     }
     const balance = await ensureBalance(conn, businessId, productId);
     const before = Number(balance.quantity);
@@ -494,13 +527,22 @@ async function postStockMovement(req, res, movementType) {
         WHERE business_id = ? AND product_id = ?`,
       [after, newAverage, businessId, productId]
     );
+    if (movementType === "STOCK_IN") {
+      // Keep the product's purchase price at the latest cost, so new stock and
+      // price checks don't start from an old or mistyped figure.
+      await conn.execute(
+        "UPDATE products SET purchase_price = ? WHERE id = ? AND business_id = ?",
+        [Number(unitCost.toFixed(2)), productId, businessId]
+      );
+    }
     await recordMovement(conn, {
       businessId, productId, movementType, quantity, before, after,
-      unitCost: movementCost, reason, notes, userId: req.user.userId
+      unitCost: movementCost, totalCost: hasTotal ? totalPaid : undefined,
+      reason, notes, userId: req.user.userId
     });
     const reply = {
       success: true, message: movementType === "STOCK_IN" ? "Stock added successfully" : "Stock removed successfully",
-      data: { product_id: productId, quantity_before: before, quantity_added_or_removed: quantity, quantity_after: after, average_cost: newAverage }
+      data: { product_id: productId, quantity_before: before, quantity_added_or_removed: quantity, quantity_after: after, average_cost: newAverage, ...(movementType === "STOCK_IN" ? { unit_cost: unitCost } : {}) }
     };
     await saveReply(conn, req, reply);
     await commitRequest(conn, req);
@@ -554,6 +596,9 @@ router.post("/adjustments", protectRequest("ADJUST_STOCK"), requireActiveSubscri
     for (const item of normalized) {
       const product = await getOwnedProduct(conn, businessId, item.productId, true);
       if (!product || !product.is_active) throw Object.assign(new Error("One or more products are missing or inactive"), { statusCode: 404 });
+      if (Number(product.whole_numbers) && !Number.isInteger(item.actual)) {
+        throw Object.assign(new Error(`${product.name} is counted in whole numbers only. Enter the count without decimals.`), { statusCode: 400 });
+      }
       const balance = await ensureBalance(conn, businessId, item.productId);
       const before = Number(balance.quantity);
       const averageCost = Number(balance.average_cost);

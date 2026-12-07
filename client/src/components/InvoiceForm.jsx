@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { BadgeCheck, Plus, Search, Trash2, X } from "lucide-react";
 import api from "../services/api";
 import { addDays, apiError, formatMoney, indiaToday } from "../lib/shop";
+import { loadAllProducts } from "../lib/products";
 import { saveError, saveSafely } from "../lib/safeSave";
 import { useInvoiceTotals } from "../lib/useInvoiceTotals";
 import {
@@ -90,21 +91,6 @@ function Section({ title, children }) {
       {children}
     </section>
   );
-}
-
-async function loadAllProducts() {
-  const products = [];
-  let pages = 1;
-
-  for (let page = 1; page <= pages; page += 1) {
-    const { data } = await api.get("/stock/products", {
-      params: { page, limit: 100 },
-    });
-    products.push(...data.data);
-    pages = data.pagination?.pages || 1;
-  }
-
-  return products;
 }
 
 const isActive = (item) =>

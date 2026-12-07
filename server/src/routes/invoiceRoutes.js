@@ -882,7 +882,7 @@ WHERE id = ?
       const placeholders = requestedProductIds.map(() => "?").join(",");
 
       const [productRows] = await connection.execute(
-        `SELECT id, name, hsn_code, supply_type, gst_rate, is_active
+        `SELECT id, name, hsn_code, supply_type, gst_rate, is_active, whole_numbers
 
            FROM products
 
@@ -1022,15 +1022,26 @@ WHERE id = ?
           !validMoney(item.unit_price) ||
           !Number.isFinite(quantity) ||
           quantity <= 0 ||
-          // Invoice items save 2 decimal places, so any more would not match
-          // the total or the stock change.
-          !/^\d{1,8}(?:\.\d{1,2})?$/.test(String(item.quantity)) ||
+          // Invoice items save 3 decimal places, the same as stock, so any
+          // more would not match the total or the stock change.
+          !/^\d{1,8}(?:\.\d{1,3})?$/.test(String(item.quantity)) ||
           !Number.isFinite(taxRate) ||
           taxRate < 0 ||
           taxRate > 100
         ) {
           throw new Error(
-            "Check each item's quantity, price and GST rate. Quantities can have up to 2 decimal places.",
+            "Check each item's quantity, price and GST rate. Quantities can have up to 3 decimal places.",
+          );
+        }
+
+        // Pieces, boxes and bottles can't be sold in parts.
+        if (
+          productRecord &&
+          Number(productRecord.whole_numbers) &&
+          !Number.isInteger(quantity)
+        ) {
+          throw new Error(
+            `${productRecord.name} is sold in whole numbers only. Enter its quantity without decimals.`,
           );
         }
 

@@ -4,7 +4,7 @@ const { calculateInvoiceTotals } = require("./invoiceTotals");
 const { getShopState } = require("./shopState");
 
 const MONEY = /^\d{1,10}(?:\.\d{1,2})?$/;
-const QUANTITY = /^\d{1,8}(?:\.\d{1,2})?$/;
+const QUANTITY = /^\d{1,8}(?:\.\d{1,3})?$/;
 
 const matches = (pattern, value) => pattern.test(String(value ?? ""));
 

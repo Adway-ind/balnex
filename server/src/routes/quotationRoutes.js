@@ -26,7 +26,7 @@ const TREATMENTS = [
   "NON_GST",
   "COMPOSITION_SUPPLY",
 ];
-const QUANTITY = /^\d{1,8}(?:\.\d{1,2})?$/;
+const QUANTITY = /^\d{1,8}(?:\.\d{1,3})?$/;
 const MONEY = /^\d{1,10}(?:\.\d{1,2})?$/;
 const MAX_ITEMS = 100;
 const MAX_FORM = 200000;
