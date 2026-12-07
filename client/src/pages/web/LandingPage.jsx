@@ -18,6 +18,8 @@ import {
   Users,
 } from "lucide-react";
 import BalnexAgent from "../../components/BalnexAgent";
+import { FestivalBanner, FestivalDecor } from "../../components/Festival";
+import { useFestival } from "../../lib/festival";
 import { BrandMark, buttonClass } from "../../components/ui";
 import Navbar from "./navbar";
 import PricingSection from "./PricingSection";
@@ -536,13 +538,17 @@ export default function LandingPage() {
   const signedIn = Boolean(localStorage.getItem("balnex_token"));
   const start = signedIn ? "/dashboard" : "/register";
   const startLabel = signedIn ? "Open dashboard" : "Start your 7-day free trial";
+  // A festival from the admin panel changes the colours of this page only.
+  const { theme, offer } = useFestival();
 
   return (
-    <div className="bg-white text-brand-950">
+    <div className="bg-white text-brand-950" data-festival={theme?.key}>
       <div className="relative bg-brand-950 bg-[linear-gradient(to_right,rgb(255_255_255/0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgb(255_255_255/0.035)_1px,transparent_1px)] bg-[size:48px_48px] text-white">
+        <FestivalDecor festival={theme?.key} />
+        <FestivalBanner theme={theme} offer={offer} />
         <Navbar />
 
-        <section className="px-4 pb-24 pt-12 sm:px-6 md:pt-16">
+        <section className="relative px-4 pb-24 pt-12 sm:px-6 md:pt-16">
           <div className="mx-auto grid max-w-6xl items-center gap-14 lg:grid-cols-12 lg:gap-10">
             <div className="flex flex-col items-start gap-5 lg:col-span-5">
               <span className="rounded-full border border-brand-800 bg-brand-900 px-3 py-1 text-xs font-semibold uppercase tracking-[0.08em] text-marigold-300">

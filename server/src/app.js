@@ -53,6 +53,8 @@ const platformAdminSupportRoutes = require("./routes/platformAdminSupportRoutes"
 const supportRoutes = require("./routes/supportRoutes");
 
 const subscriptionPaymentRoutes = require("./routes/subscriptionPaymentRoutes");
+const siteRoutes = require("./routes/siteRoutes");
+const platformAdminOfferRoutes = require("./routes/platformAdminOfferRoutes");
 const sarvamWebhookRoutes = require("./routes/sarvamWebhookRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const settingsRoutes = require("./routes/settingsRoutes");
@@ -151,6 +153,9 @@ app.get("/api/health", (req, res) => {
 
 app.use("/api/subscriptions", subscriptionPaymentRoutes);
 
+// Public: the main website's festival theme and offer banner.
+app.use("/api/site", siteRoutes);
+
 // =====================================================
 // PLATFORM ADMIN ROUTES
 // =====================================================
@@ -165,6 +170,8 @@ app.use("/api/settings", settingsRoutes);
 
 app.use("/api/platform-admin/businesses", platformAdminBusinessRoutes);
 app.use("/api/platform-admin/plans", platformAdminPlanRoutes);
+app.use("/api/platform-admin/offers", platformAdminOfferRoutes.offers);
+app.use("/api/platform-admin/festival-themes", platformAdminOfferRoutes.themes);
 app.use("/api/platform-admin/subscriptions", platformAdminSubscriptionRoutes);
 
 app.use("/api/platform-admin/dashboard", platformAdminDashboardRoutes);

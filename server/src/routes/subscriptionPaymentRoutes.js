@@ -18,6 +18,7 @@ const {
   activateSubscriptionPayment,
   hasPaidTime,
 } = require("../services/subscriptionActivationService");
+const { bestOffer, loadLiveOffers, planOffer } = require("../services/offers");
 
 const router = express.Router();
 
@@ -112,6 +113,7 @@ router.get("/plans", requireAuth, async (req, res) => {
        ORDER BY display_order ASC, id ASC`,
     );
 
+    const offers = await loadLiveOffers(pool);
     const plans = rows.map((row) => {
       const { limits_json: _limits, trial_limits_json: _trial, ...plan } = row;
 
@@ -127,6 +129,7 @@ router.get("/plans", requireAuth, async (req, res) => {
           : Number(plan.monthly_invoice_limit),
       display_order: Number(plan.display_order),
       features: getVisibleFeatures(plan.features_json, { showWhatsApp }),
+      offer: planOffer(offers, plan),
       };
     });
 
@@ -334,19 +337,27 @@ router.post("/checkout", requireAuth, async (req, res) => {
       });
     }
 
+    // The best offer that's on today. Checking it here, not in the browser,
+    // means the shop pays the offer price only while the offer is on.
+    const deal = bestOffer(await loadLiveOffers(pool), plan, billingCycle);
+    const charge = deal ? deal.price : amount;
+
     const { client, keyId } = getRazorpay();
 
     const order = await client.orders.create({
-      amount: Math.round(amount * 100),
+      amount: Math.round(charge * 100),
       currency: plan.currency || "INR",
       receipt: `blx_${Date.now()}`,
       notes: {
         business_id: String(businessId),
         plan_id: String(plan.id),
         billing_cycle: billingCycle,
+        ...(deal && { offer_id: String(deal.offer.id) }),
       },
     });
 
+    // The offer columns only exist after migration 016, and an offer can only
+    // be on after it, so they're only sent with an offer.
     await pool.execute(
       `INSERT INTO subscription_payments
          (
@@ -358,17 +369,18 @@ router.post("/checkout", requireAuth, async (req, res) => {
            currency,
            payment_status,
            payment_provider,
-           provider_order_id
+           provider_order_id${deal ? ", offer_id, list_amount" : ""}
          )
-       VALUES (?, ?, ?, ?, ?, ?, 'PENDING', 'RAZORPAY', ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, 'PENDING', 'RAZORPAY', ?${deal ? ", ?, ?" : ""})`,
       [
         current.id,
         plan.id,
         billingCycle,
         businessId,
-        amount,
+        charge,
         plan.currency || "INR",
         order.id,
+        ...(deal ? [deal.offer.id, amount] : []),
       ],
     );
 
@@ -384,7 +396,9 @@ router.post("/checkout", requireAuth, async (req, res) => {
         id: Number(plan.id),
         name: plan.name,
         billingCycle,
-        amount,
+        amount: charge,
+        listAmount: amount,
+        offer: deal ? { id: deal.offer.id, name: deal.offer.name } : null,
       },
     });
   } catch (error) {
@@ -422,6 +436,7 @@ router.get("/public-plans", async (req, res) => {
       ORDER BY display_order ASC, id ASC`,
     );
 
+    const offers = await loadLiveOffers(pool);
     const plans = rows.map((plan) => ({
       id: Number(plan.id),
       plan_key: plan.plan_key,
@@ -437,6 +452,7 @@ router.get("/public-plans", async (req, res) => {
       features: getVisibleFeatures(plan.features_json, { showWhatsApp }),
       limits: getShownLimits(plan),
       display_order: Number(plan.display_order),
+      offer: planOffer(offers, plan),
     }));
 
     return res.json({

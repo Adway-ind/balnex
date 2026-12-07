@@ -182,7 +182,10 @@ function CurrentPlan({ subscription, status }) {
 
 function PlanCard({ plan, annual, isCurrent, action, busyPlan, onChoose }) {
   const theme = getPlanTheme(plan.plan_key);
-  const price = Number(annual ? plan.annual_price : plan.monthly_price);
+  const listPrice = Number(annual ? plan.annual_price : plan.monthly_price);
+  // An offer from Balnex. Checkout charges this price while it's on.
+  const offerPrice = annual ? plan.offer?.annual_price : plan.offer?.monthly_price;
+  const price = offerPrice ?? listPrice;
   const saving = annual ? getYearlySaving(plan) : 0;
   const busy = busyPlan === Number(plan.id);
   const features = Array.isArray(plan.features) ? plan.features : [];
@@ -207,7 +210,28 @@ function PlanCard({ plan, annual, isCurrent, action, busyPlan, onChoose }) {
         {plan.description && (
           <p className="mt-2 text-sm text-slate-700">{plan.description}</p>
         )}
-        <p className="mt-5 text-3xl font-bold tracking-tight text-slate-950">
+        {offerPrice != null && (
+          <p className="mt-4 inline-flex flex-wrap items-center gap-1.5 rounded-lg bg-marigold-300 px-2 py-1 text-xs font-bold text-brand-950">
+            {plan.offer.name} ·{" "}
+            {plan.offer.discount_type === "PERCENT"
+              ? `${plan.offer.discount_value}% off`
+              : `${formatMoney(plan.offer.discount_value)} off`}
+            {plan.offer.ends_on && (
+              <span className="font-semibold opacity-75">
+                until {formatDay(plan.offer.ends_on)}
+              </span>
+            )}
+          </p>
+        )}
+        {offerPrice != null && (
+          <p className="mt-2 text-sm text-slate-600 line-through">
+            <span className="sr-only">Usual price </span>
+            {formatMoney(listPrice)}
+          </p>
+        )}
+        <p
+          className={`${offerPrice != null ? "mt-0.5" : "mt-5"} text-3xl font-bold tracking-tight text-slate-950`}
+        >
           {formatMoney(price)}
           <span className="text-base font-normal text-slate-700">
             {annual ? " / year" : " / month"}
@@ -246,7 +270,7 @@ function PlanCard({ plan, annual, isCurrent, action, busyPlan, onChoose }) {
 
         {action.losesTime && (
           <p className="mt-6 text-sm text-slate-700">
-            Starts today at the full price. Unused time on your current plan
+            Starts today at {offerPrice != null ? "the offer price" : "the full price"}. Unused time on your current plan
             isn&apos;t carried over. What you&apos;ve used this month still
             counts.
           </p>

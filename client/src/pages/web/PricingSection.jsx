@@ -6,6 +6,7 @@ import PlanBadge from "../../components/PlanBadge";
 import { ErrorMessage, buttonClass } from "../../components/ui";
 import { getPlanTheme, getYearlySaving } from "../../lib/plans";
 import { getPlanLimits } from "../../lib/planUsage";
+import { formatOfferEnd } from "../../lib/festival";
 
 const formatPrice = (amount, currency) =>
   new Intl.NumberFormat("en-IN", {
@@ -107,9 +108,14 @@ export default function PricingSection() {
 
           <div className="grid items-stretch gap-6 md:grid-cols-2 lg:grid-cols-3">
             {(plans || []).map((plan) => {
-              const price = Number(
+              const listPrice = Number(
                 annual ? plan.annual_price : plan.monthly_price,
               );
+              // The API sets the offer price, and checkout charges it.
+              const offerPrice = annual
+                ? plan.offer?.annual_price
+                : plan.offer?.monthly_price;
+              const price = offerPrice ?? listPrice;
               const theme = getPlanTheme(plan.plan_key);
               const saving = annual ? getYearlySaving(plan) : 0;
               const featured =
@@ -164,6 +170,35 @@ export default function PricingSection() {
                       featured ? "border-brand-800" : "border-slate-200"
                     }`}
                   >
+                    {offerPrice != null && (
+                      <p
+                        className={`mb-2 inline-flex flex-wrap items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-bold ${
+                          featured
+                            ? "bg-marigold-400 text-brand-950"
+                            : "bg-brand-50 text-brand-800"
+                        }`}
+                      >
+                        {plan.offer.name} ·{" "}
+                        {plan.offer.discount_type === "PERCENT"
+                          ? `${plan.offer.discount_value}% off`
+                          : `${formatPrice(plan.offer.discount_value, plan.currency)} off`}
+                        {plan.offer.ends_on && (
+                          <span className="font-semibold opacity-75">
+                            until {formatOfferEnd(plan.offer.ends_on)}
+                          </span>
+                        )}
+                      </p>
+                    )}
+                    {offerPrice != null && (
+                      <p
+                        className={`text-sm line-through tabular-nums ${
+                          featured ? "text-brand-300" : "text-slate-500"
+                        }`}
+                      >
+                        <span className="sr-only">Usual price </span>
+                        {formatPrice(listPrice, plan.currency)}
+                      </p>
+                    )}
                     <p className="text-3xl font-bold tracking-tight tabular-nums">
                       {price > 0
                         ? formatPrice(price, plan.currency)

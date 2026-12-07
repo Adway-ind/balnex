@@ -170,3 +170,133 @@
     transform: scaleY(0.1);
   }
 }
+
+/* ------------------------------------------------------------------
+   Festival themes for the main website only (data-festival on the page).
+   Each festival gives three colours; every brand and marigold shade on the
+   page is mixed from them, so the whole page changes together.
+   ------------------------------------------------------------------ */
+
+[data-festival="ONAM"] {
+  --f-dark: #0f2a17;
+  --f-mid: #2f7d3c;
+  --f-accent: #f7c22b;
+}
+[data-festival="VISHU"] {
+  --f-dark: #1f2a10;
+  --f-mid: #6b8e23;
+  --f-accent: #ffd400;
+}
+[data-festival="DIWALI"] {
+  --f-dark: #24093a;
+  --f-mid: #7b2fa8;
+  --f-accent: #ff9f1c;
+}
+[data-festival="CHRISTMAS"] {
+  --f-dark: #2b0710;
+  --f-mid: #a4161a;
+  --f-accent: #f2c14e;
+}
+[data-festival="NEW_YEAR"] {
+  --f-dark: #0b1030;
+  --f-mid: #3a4aa8;
+  --f-accent: #f5d06f;
+}
+[data-festival="REPUBLIC_DAY"],
+[data-festival="INDEPENDENCE_DAY"] {
+  --f-dark: #0a1a4a;
+  --f-mid: #1d4ed8;
+  --f-accent: #ff9933;
+}
+
+[data-festival] {
+  --color-brand-950: var(--f-dark);
+  --color-brand-900: color-mix(in oklab, var(--f-dark) 86%, var(--f-mid));
+  --color-brand-800: color-mix(in oklab, var(--f-dark) 66%, var(--f-mid));
+  --color-brand-700: color-mix(in oklab, var(--f-mid) 78%, var(--f-dark));
+  --color-brand-600: var(--f-mid);
+  --color-brand-500: color-mix(in oklab, var(--f-mid) 82%, white);
+  --color-brand-400: color-mix(in oklab, var(--f-mid) 62%, white);
+  --color-brand-300: color-mix(in oklab, var(--f-mid) 42%, white);
+  --color-brand-200: color-mix(in oklab, var(--f-mid) 24%, white);
+  --color-brand-100: color-mix(in oklab, var(--f-mid) 13%, white);
+  --color-brand-50: color-mix(in oklab, var(--f-mid) 6%, white);
+  --color-marigold-300: color-mix(in oklab, var(--f-accent) 72%, white);
+  --color-marigold-400: var(--f-accent);
+  --color-marigold-500: color-mix(in oklab, var(--f-accent) 85%, black);
+}
+
+/* Decorations. They sit behind the content and never take clicks. */
+.festival-fall {
+  position: absolute;
+  top: -10%;
+  animation: festival-fall linear infinite;
+}
+.festival-twinkle {
+  animation: festival-twinkle 2.4s ease-in-out infinite;
+}
+.festival-flame {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: festival-flame 1.1s ease-in-out infinite alternate;
+}
+.festival-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: festival-spin 60s linear infinite;
+}
+.festival-sway {
+  transform-origin: 50% 0;
+  animation: festival-sway 4s ease-in-out infinite alternate;
+}
+
+@keyframes festival-fall {
+  to {
+    transform: translate3d(var(--drift, 20px), 110vh, 0) rotate(var(--turn, 200deg));
+  }
+}
+@keyframes festival-twinkle {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+@keyframes festival-flame {
+  from {
+    transform: scale(0.92, 0.95) rotate(-3deg);
+  }
+  to {
+    transform: scale(1.05, 1.08) rotate(3deg);
+  }
+}
+@keyframes festival-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes festival-sway {
+  from {
+    transform: rotate(-4deg);
+  }
+  to {
+    transform: rotate(4deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .festival-fall,
+  .festival-twinkle,
+  .festival-flame,
+  .festival-spin,
+  .festival-sway {
+    animation: none;
+  }
+  .festival-fall {
+    display: none;
+  }
+}
