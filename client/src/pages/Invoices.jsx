@@ -8,6 +8,8 @@ import InvoicePlaces from "../components/InvoicePlaces";
 import SendOptions from "../components/SendOptions";
 import { getDateRange, isInRange } from "../lib/dateFilter";
 import { getInvoiceTypes } from "../lib/invoice";
+import { usePaged } from "../lib/usePaged";
+import { Pagination } from "../components/ui";
 import {
   downloadInvoice,
   printInvoicePdf,
@@ -356,6 +358,11 @@ export default function Invoices({
           );
         }),
     [periodInvoices, search, statusFilter],
+  );
+
+  const paged = usePaged(
+    rows,
+    `${search}|${statusFilter}|${dateFilter}|${customDateRange.from}|${customDateRange.to}`,
   );
 
   // Cancelled invoices stay visible in the table, but are excluded from all
@@ -785,7 +792,7 @@ export default function Invoices({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {rows.map((i) => {
+                    {paged.pageItems.map((i) => {
                       const balance = Number(i.outstanding_balance) || 0;
                       return (
                         <tr
@@ -907,9 +914,14 @@ export default function Invoices({
             )}
 
             {!loading && !pageError && rows.length > 0 && (
-              <div className="border-t border-slate-100 bg-slate-50/40 px-6 py-3 text-xs text-slate-500">
-                Showing {rows.length} of {periodInvoices.length} invoices
-              </div>
+              <Pagination
+                paged={paged}
+                label={
+                  rows.length === periodInvoices.length
+                    ? "invoices"
+                    : `invoices (filtered from ${periodInvoices.length})`
+                }
+              />
             )}
           </section>
         </>

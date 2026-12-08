@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import api from "../services/api";
 import { useAddFromInvoice } from "../lib/invoiceDraft";
+import { usePaged } from "../lib/usePaged";
+import { Pagination } from "../components/ui";
 import { PlanLimit } from "../components/PlanUsage";
 
 import {
@@ -199,6 +201,11 @@ export default function Customers() {
       return matchesSearch && matchesFilter;
     });
   }, [customers, search, filterOutstandingOnly]);
+
+  const paged = usePaged(
+    filteredCustomers,
+    `${search}|${filterOutstandingOnly}`,
+  );
 
   const outstandingCustomersCount = useMemo(
     () => customers.filter((c) => Number(c.outstanding_balance) > 0).length,
@@ -730,6 +737,7 @@ export default function Customers() {
             </p>
           </div>
         ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[840px] text-left text-sm">
               <thead className="bg-slate-50/60 text-xs font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
@@ -749,7 +757,7 @@ export default function Customers() {
               </thead>
 
               <tbody className="divide-y divide-slate-100">
-                {filteredCustomers.map((customer) => {
+                {paged.pageItems.map((customer) => {
                   const outstanding = Number(customer.outstanding_balance) || 0;
 
                   const hasWa =
@@ -910,6 +918,8 @@ export default function Customers() {
               </tbody>
             </table>
           </div>
+          <Pagination paged={paged} label="customers" />
+          </>
         )}
       </div>
 

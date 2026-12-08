@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, ChevronLeft, ChevronRight } from "lucide-react";
 import { shopInitials } from "../lib/shopBrand";
 
 const BUTTON_STYLES = {
@@ -208,5 +208,54 @@ export function StatusBadge({ status }) {
     >
       {status}
     </span>
+  );
+}
+
+/** Page controls under a long list. Pass what usePaged returns. */
+export function Pagination({ paged, label = "rows", className = "" }) {
+  const { page, totalPages, setPage, from, to, total } = paged;
+  if (!total) return null;
+
+  const go = (next) => {
+    setPage(next);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const arrow =
+    "inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40";
+
+  return (
+    <nav
+      aria-label="Pages"
+      className={`flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/40 px-6 py-3 text-xs text-slate-500 ${className}`}
+    >
+      <span>
+        Showing {from}–{to} of {total} {label}
+      </span>
+      {totalPages > 1 && (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className={arrow}
+            onClick={() => go(page - 1)}
+            disabled={page <= 1}
+            aria-label="Previous page"
+          >
+            <ChevronLeft size={16} aria-hidden="true" />
+          </button>
+          <span className="min-w-20 text-center font-medium text-slate-700">
+            Page {page} of {totalPages}
+          </span>
+          <button
+            type="button"
+            className={arrow}
+            onClick={() => go(page + 1)}
+            disabled={page >= totalPages}
+            aria-label="Next page"
+          >
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </nav>
   );
 }
