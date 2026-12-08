@@ -108,6 +108,8 @@ function createInvoicePdf(invoice, items = [], pending = null) {
       GST_TAX_INVOICE: "TAX INVOICE",
       BILL_OF_SUPPLY: "BILL OF SUPPLY",
       NON_GST_INVOICE: "INVOICE",
+      // What a customer owed when the shop moved from Tally. Not a sale.
+      OPENING_BALANCE: "OPENING BALANCE STATEMENT",
     };
     // A quotation uses the same design, with no payments.
     const isQuote = invoice.is_quotation === true;
@@ -406,7 +408,9 @@ function createInvoicePdf(invoice, items = [], pending = null) {
           }`
         : invoice.invoice_type === "NON_GST_INVOICE"
           ? "Non-GST invoice"
-          : "";
+          : invoice.invoice_type === "OPENING_BALANCE"
+            ? "Opening balance brought forward"
+            : "";
 
     const detailLines = [
       ["Document", documentTitle],

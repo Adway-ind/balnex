@@ -26,11 +26,13 @@ import {
   Percent,
   ArrowUpRight,
   MessageCircle,
+  FileUp,
 } from "lucide-react";
 
 import api from "../services/api";
 import { refreshShop } from "../lib/shopBrand";
 import WhatsAppSetup from "../components/WhatsAppSetup";
+import TallyImport from "../components/TallyImport";
 
 const sections = [
   {
@@ -61,6 +63,13 @@ const sections = [
     subtitle: "Numbering & terms",
 
     icon: FileText,
+  },
+
+  {
+    id: "tally",
+    label: "Import from Tally",
+    subtitle: "Customers & balances",
+    icon: FileUp,
   },
 
   { id: "tax", label: "Tax", subtitle: "GST configuration", icon: Receipt },
@@ -1381,6 +1390,15 @@ export default function Settings() {
                 <div className="flex justify-end border-t border-slate-100 pt-5">
                   <SaveButton saving={saving} onClick={saveGstSettings} />
                 </div>
+              </Panel>
+            )}
+
+            {active === "tally" && (
+              <Panel
+                title="Import from Tally"
+                description="Bring your customers and what they owe from Tally.ERP 9. You check everything before it's saved, and an import can be undone."
+              >
+                <TallyImport />
               </Panel>
             )}
 

@@ -215,10 +215,12 @@ async function countUsage(db, plan, key, now = new Date()) {
     case "invoices":
       // Cancelled invoices count too. Otherwise, shops could cancel invoices
       // to get around the limit. Unix times work in any database time zone.
+      // Balances brought in from Tally aren't new bills, so they don't count.
       return count(
         `SELECT COUNT(*) AS used
            FROM invoices
           WHERE business_id = ?
+            AND invoice_type <> 'OPENING_BALANCE'
             AND created_at >= FROM_UNIXTIME(?)
             AND (? IS NULL OR created_at < FROM_UNIXTIME(?))`,
         [
@@ -486,6 +488,7 @@ async function getUsage(plan, now = new Date()) {
 
 module.exports = {
   areLimitsOn,
+  countUsage,
   getLimits,
   getPeriod,
   getPlanLimits,

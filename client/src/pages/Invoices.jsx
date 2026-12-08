@@ -169,6 +169,18 @@ function StatCard({ title, value, icon: Icon, description, accent, badge }) {
   );
 }
 
+// What a customer owed when the shop moved from Tally.
+const isOpeningBalance = (invoice) =>
+  invoice?.invoice_type === "OPENING_BALANCE";
+
+function OpeningBadge() {
+  return (
+    <span className="ml-2 inline-flex items-center rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
+      Opening balance
+    </span>
+  );
+}
+
 export default function Invoices({
   embedded = false,
   initialCustomerId = "",
@@ -352,10 +364,12 @@ export default function Invoices({
     () => periodInvoices.filter((i) => invoiceStatus(i) !== "CANCELLED"),
     [periodInvoices],
   );
+  // Balances brought in from Tally are owed, but they aren't sales.
   const billed = useMemo(
     () =>
       activePeriodInvoices.reduce(
-        (s, i) => s + (Number(i.total_amount) || 0),
+        (s, i) =>
+          isOpeningBalance(i) ? s : s + (Number(i.total_amount) || 0),
         0,
       ),
     [activePeriodInvoices],
@@ -540,7 +554,7 @@ export default function Invoices({
               title="Total Invoiced"
               value={loading ? "—" : money(billed)}
               icon={FileText}
-              description={`${activePeriodInvoices.length} invoices in period`}
+              description={`${activePeriodInvoices.filter((i) => !isOpeningBalance(i)).length} invoices in period`}
               accent="indigo"
             />
             <StatCard
@@ -786,6 +800,7 @@ export default function Invoices({
                             >
                               {i.invoice_number || `INV-${i.id}`}
                             </button>
+                            {isOpeningBalance(i) && <OpeningBadge />}
                             <p className="mt-0.5 text-xs text-slate-400">
                               Paid: {money(i.total_paid)}
                             </p>
@@ -922,7 +937,9 @@ export default function Invoices({
                     {selectedInvoice?.invoice_number || "Invoice Details"}
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Tax breakdown & payment summary
+                    {isOpeningBalance(selectedInvoice)
+                      ? "Opening balance brought from Tally. Not a sale."
+                      : "Tax breakdown & payment summary"}
                   </p>
                 </div>
               </div>

@@ -797,7 +797,11 @@ export default function Customers() {
                           <div className="flex items-center gap-1.5 text-slate-700 font-medium">
                             <Phone size={12} className="text-slate-400" />
 
-                            {customer.phone || "—"}
+                            {customer.phone || (
+                              <span className="font-semibold text-amber-700">
+                                Phone needed
+                              </span>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-1.5 text-slate-400">
@@ -992,7 +996,11 @@ export default function Customers() {
                           Phone Number
                         </p>
                         <p className="break-all text-sm font-semibold text-slate-800">
-                          {selectedCustomer.phone || "Not set"}
+                          {selectedCustomer.phone || (
+                            <span className="text-amber-700">
+                              Phone needed. Edit to add one.
+                            </span>
+                          )}
                         </p>
                       </div>
                     </div>

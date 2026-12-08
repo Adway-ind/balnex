@@ -43,6 +43,8 @@ async function loadAnalytics(businessId) {
 
          i.invoice_number,
 
+         i.invoice_type,
+
          i.total_amount,
 
          i.status,
@@ -161,6 +163,8 @@ LEFT JOIN customers c
 
   let currentMonthCollected = 0;
 
+  let salesCount = 0;
+
   const customerTotals = new Map();
 
   for (const invoice of invoices) {
@@ -174,7 +178,14 @@ LEFT JOIN customers c
 
     const issuedMonth = monthKey(issuedDate);
 
-    billedTotal += total;
+    // An opening balance from Tally is money owed, not a sale.
+    const isSale = invoice.invoice_type !== "OPENING_BALANCE";
+
+    if (isSale) {
+      billedTotal += total;
+
+      salesCount += 1;
+    }
 
     outstandingTotal += outstanding;
 
@@ -191,6 +202,8 @@ LEFT JOIN customers c
 
       overdueCount += 1;
     }
+
+    if (!isSale) continue;
 
     const customerKey = String(invoice.customer_id);
 
@@ -235,7 +248,7 @@ LEFT JOIN customers c
 
     currency: "INR",
 
-    totalInvoices: invoices.length,
+    totalInvoices: salesCount,
 
     billedTotal: roundMoney(billedTotal),
 
@@ -463,6 +476,9 @@ async function loadDetailedBusinessContext(businessId, question) {
        WHERE i.business_id = ?
 
          AND (i.status IS NULL OR UPPER(i.status) <> 'CANCELLED')
+
+         -- Balances brought in from Tally aren't sales.
+         AND i.invoice_type <> 'OPENING_BALANCE'
 
          AND i.invoice_date >= DATE_SUB(CURDATE(), INTERVAL 24 MONTH)
 
@@ -1103,6 +1119,9 @@ async function loadDetailedBusinessContext(businessId, question) {
 
          AND (i.status IS NULL OR UPPER(i.status) <> 'CANCELLED')
 
+         -- Balances brought in from Tally aren't sales.
+         AND i.invoice_type <> 'OPENING_BALANCE'
+
          AND i.invoice_date >= ? AND i.invoice_date < ?
 
        GROUP BY DATE_FORMAT(i.invoice_date, '%Y-%m')
@@ -1200,6 +1219,9 @@ async function loadDetailedBusinessContext(businessId, question) {
        WHERE i.business_id = ?
 
          AND (i.status IS NULL OR UPPER(i.status) <> 'CANCELLED')
+
+         -- Balances brought in from Tally aren't sales.
+         AND i.invoice_type <> 'OPENING_BALANCE'
 
          AND i.invoice_date >= ? AND i.invoice_date < ?
 

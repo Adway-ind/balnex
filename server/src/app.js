@@ -62,6 +62,7 @@ const platformFeatureRoutes = require("./routes/platformFeatureRoutes");
 const chatRoutes = require("./routes/chatRoutes");
 const platformAdminSecurityRoutes = require("./routes/platformAdminSecurityRoutes");
 const stockRoutes = require("./routes/stockRoutes");
+const tallyImportRoutes = require("./routes/tallyImportRoutes");
 const {
   apiLimiter,
   businessLoginLimiter,
@@ -114,6 +115,8 @@ app.use(
 // Support requests can carry one screenshot of up to 2 MB, sent as base64.
 // Every other route keeps the default 100 KB limit below.
 app.use("/api/support", express.json({ limit: "3mb" }));
+// A Tally import sends every customer at once: up to 5,000 names and addresses.
+app.use("/api/imports/tally", express.json({ limit: "3mb" }));
 
 // app.use(express.json());
 app.use(
@@ -206,6 +209,7 @@ app.use("/api/chat", chatRoutes);
 // =====================================================
 
 app.use("/api/stock", stockRoutes);
+app.use("/api/imports/tally", tallyImportRoutes);
 
 // =====================================================
 // PLATFORM ADMIN AUTHENTICATION

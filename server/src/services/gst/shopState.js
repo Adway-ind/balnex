@@ -79,4 +79,16 @@ function getShopState({
 /** Return the name for a GST state code, or null if it isn't known. */
 const getStateName = (code) => STATE_NAMES[code] || null;
 
-module.exports = { getShopState, getStateName };
+// Find a state's GST code from its name, ignoring case, spaces and "&" or "and".
+const simpleName = (value) =>
+  clean(value).toLowerCase().replace(/&/g, "and").replace(/[^a-z]/g, "");
+const getStateCode = (name) => {
+  const wanted = simpleName(name);
+  if (!wanted) return null;
+  const found = Object.entries(STATE_NAMES).find(
+    ([, stateName]) => simpleName(stateName) === wanted,
+  );
+  return found ? String(found[0]).padStart(2, "0") : null;
+};
+
+module.exports = { getShopState, getStateCode, getStateName };

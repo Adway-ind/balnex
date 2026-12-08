@@ -206,20 +206,16 @@ async function planImport(db, businessId, data, plan) {
 
 async function loadImports(db, businessId) {
   const [rows] = await db.execute(
-    `SELECT id, company_name, balance_date, customers_added, balances_added,
+    `SELECT id, company_name,
+            DATE_FORMAT(balance_date, '%Y-%m-%d') AS balance_date,
+            customers_added, balances_added,
             balance_total, status, created_at, undone_at
        FROM tally_imports
       WHERE business_id = ?
       ORDER BY created_at DESC, id DESC`,
     [businessId],
   );
-  return rows.map((row) => ({
-    ...row,
-    balance_date:
-      row.balance_date instanceof Date
-        ? row.balance_date.toISOString().slice(0, 10)
-        : row.balance_date,
-  }));
+  return rows;
 }
 
 /** The import history. */

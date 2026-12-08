@@ -111,6 +111,8 @@ router.get("/", async (req, res) => {
 
         i.invoice_number,
 
+        i.invoice_type,
+
         COALESCE(item_summary.service_descriptions, '') AS service_descriptions,
 
         COALESCE(item_summary.item_count, 0) AS item_count,

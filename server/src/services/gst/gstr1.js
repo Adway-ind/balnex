@@ -137,6 +137,8 @@ function buildGstr1({ invoices, items, shop }) {
     if (invoice.status === "CANCELLED") continue;
 
     const type = invoice.invoice_type;
+    // Balances brought in from Tally aren't sales, so they aren't reported.
+    if (type === "OPENING_BALANCE") continue;
     if (!["GST_TAX_INVOICE", "BILL_OF_SUPPLY", "NON_GST_INVOICE"].includes(type)) {
       warn(
         "NO_TYPE",
@@ -354,6 +356,7 @@ async function loadGstr1(businessId, period) {
        FROM invoices i
        LEFT JOIN customers c ON c.id = i.customer_id AND c.business_id = i.business_id
       WHERE i.business_id = ? AND i.invoice_date >= ? AND i.invoice_date < ?
+        AND i.invoice_type <> 'OPENING_BALANCE'
       ORDER BY i.invoice_date, i.id`,
     [businessId, period.from, period.to],
   );
