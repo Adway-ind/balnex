@@ -211,7 +211,7 @@ router.patch(
           (
             SELECT u.email
             FROM users u
-            WHERE u.business_id = b.id
+            WHERE u.business_id = COALESCE(b.billing_business_id, b.id)
               AND u.role = 'OWNER'
             ORDER BY u.id ASC
             LIMIT 1
@@ -382,7 +382,7 @@ router.patch(
           (
             SELECT u.email
             FROM users u
-            WHERE u.business_id = b.id
+            WHERE u.business_id = COALESCE(b.billing_business_id, b.id)
               AND u.role = 'OWNER'
             ORDER BY u.id ASC
             LIMIT 1
@@ -580,7 +580,7 @@ router.get(
           ON u.id = (
             SELECT u2.id
             FROM users u2
-            WHERE u2.business_id = b.id
+            WHERE u2.business_id = COALESCE(b.billing_business_id, b.id)
               AND u2.role = 'OWNER'
             ORDER BY u2.id ASC
             LIMIT 1
@@ -590,7 +590,7 @@ router.get(
           ON s.id = (
             SELECT bs.id
             FROM business_subscriptions bs
-            WHERE bs.business_id = b.id
+            WHERE bs.business_id = COALESCE(b.billing_business_id, b.id)
             ORDER BY bs.created_at DESC, bs.id DESC
             LIMIT 1
           )

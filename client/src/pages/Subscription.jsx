@@ -13,7 +13,12 @@ import {
   Panel,
 } from "../components/ui";
 import { getPlanTheme, getYearlySaving } from "../lib/plans";
-import { getItems, getNextPlan, getPlanLimits } from "../lib/planUsage";
+import {
+  getItems,
+  getNextPlan,
+  getPlanLimits,
+  isQuietLimit,
+} from "../lib/planUsage";
 import { formatDay, formatMoney } from "../lib/shop";
 
 const STATUS = {
@@ -341,7 +346,7 @@ export default function Subscription() {
   const nextPlan =
     status === "ACTIVE" &&
     getItems(usage)
-      .filter(({ level }) => level !== "OK")
+      .filter(({ key, level }) => level !== "OK" && !isQuietLimit(key))
       .map((item) => getNextPlan(item, subscription, plans))
       .find(Boolean);
 

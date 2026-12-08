@@ -37,7 +37,7 @@ router.get(
            OR EXISTS (
              SELECT 1
              FROM users su
-             WHERE su.business_id = b.id
+             WHERE su.business_id = COALESCE(b.billing_business_id, b.id)
                AND (
                  su.name LIKE ?
                  OR su.email LIKE ?
@@ -65,6 +65,8 @@ router.get(
            b.account_status,
            b.created_at,
            b.updated_at,
+           -- Set for an extra business: the business on the same login that pays.
+           b.billing_business_id,
 
            -- Primary owner
            owner.id AS owner_id,
@@ -105,7 +107,7 @@ router.get(
            ON owner.id = (
              SELECT u2.id
              FROM users u2
-             WHERE u2.business_id = b.id
+             WHERE u2.business_id = COALESCE(b.billing_business_id, b.id)
                AND u2.role = 'OWNER'
              ORDER BY u2.id ASC
              LIMIT 1
@@ -116,7 +118,7 @@ router.get(
            ON s.id = (
              SELECT bs.id
              FROM business_subscriptions bs
-             WHERE bs.business_id = b.id
+             WHERE bs.business_id = COALESCE(b.billing_business_id, b.id)
              ORDER BY bs.created_at DESC, bs.id DESC
              LIMIT 1
            )

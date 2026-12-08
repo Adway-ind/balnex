@@ -564,7 +564,7 @@ router.get("/trial-usage", async (req, res) => {
          ON sp.id = bs.plan_id
        LEFT JOIN business_trial_usage t
          ON t.business_id = bs.business_id
-       WHERE bs.business_id = ?
+       WHERE bs.business_id = (SELECT COALESCE(billing_business_id, id) FROM businesses WHERE id = ?)
        ORDER BY bs.created_at DESC, bs.id DESC
        LIMIT 1`,
       [req.user.businessId],

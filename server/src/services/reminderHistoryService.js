@@ -401,7 +401,6 @@ async function listReminders({ businessId, channel = null, page, limit }) {
            FROM payment_reminders r
            LEFT JOIN users u
              ON u.id = r.sent_by
-            AND u.business_id = r.business_id
           WHERE ${where}
           ORDER BY r.id DESC
           LIMIT ${limit} OFFSET ${(page - 1) * limit}`,

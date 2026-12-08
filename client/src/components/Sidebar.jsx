@@ -28,6 +28,7 @@ import { hasAccess } from "../lib/planUsage";
 import { useShop } from "../lib/shopBrand";
 import { ShopMark } from "./ui";
 import PlanBadge from "./PlanBadge";
+import BusinessSwitcher from "./BusinessSwitcher";
 
 const groups = [
   {
@@ -253,6 +254,11 @@ export default function Sidebar({ open, onClose }) {
               </Link>
             )}
           </div>
+          <BusinessSwitcher
+            collapsed={collapsed}
+            itemClass={itemClass}
+            textClass={textClass}
+          />
           <button
             type="button"
             onClick={logOut}

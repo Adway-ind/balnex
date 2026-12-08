@@ -40,7 +40,7 @@ async function withPassword(req, change) {
        FROM users
        WHERE id = ? AND business_id = ?
        FOR UPDATE`,
-      [req.user.userId, req.user.businessId],
+      [req.user.userId, req.user.homeBusinessId],
     );
 
     if (!users.length) throw new Error("User not found");

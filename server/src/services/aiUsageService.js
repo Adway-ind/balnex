@@ -164,7 +164,7 @@ async function reserveAiCall({ businessId, invoiceId }) {
        FROM business_subscriptions bs
        JOIN subscription_plans sp
          ON sp.id = bs.plan_id
-       WHERE bs.business_id = ?
+       WHERE bs.business_id = (SELECT COALESCE(billing_business_id, id) FROM businesses WHERE id = ?)
        ORDER BY bs.created_at DESC, bs.id DESC
        LIMIT 1
        FOR UPDATE`,

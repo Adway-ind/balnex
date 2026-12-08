@@ -39,20 +39,39 @@
         });
       }
 
+      // The token names the business in use. Older tokens don't, so they use
+      // the login's first business. Either way, it must belong to the login.
+      const chosen = decoded.businessId ?? null;
+      if (
+        chosen !== null &&
+        (!Number.isSafeInteger(chosen) || chosen <= 0)
+      ) {
+        return res.status(401).json({
+          success: false,
+          message: "Invalid authentication token",
+        });
+      }
+
       const [users] = await pool.execute(
         `SELECT
       u.id,
-      u.business_id,
+      u.business_id AS home_business_id,
+      b.id AS business_id,
       u.name,
       u.email,
       u.role,
       u.token_version,
-      b.account_status
+      IF(home.account_status = 'ACTIVE', b.account_status, home.account_status)
+        AS account_status,
+      COALESCE(b.billing_business_id, b.id) AS billing_business_id
     FROM users u
-    LEFT JOIN businesses b ON b.id = u.business_id
+    LEFT JOIN businesses home ON home.id = u.business_id
+    LEFT JOIN businesses b
+      ON b.id = COALESCE(?, u.business_id)
+     AND (b.id = u.business_id OR b.billing_business_id = u.business_id)
     WHERE u.id = ?
     LIMIT 1`,
-        [decoded.userId],
+        [chosen, decoded.userId],
       );
 
       if (!users.length) {
@@ -63,6 +82,14 @@
       }
 
       const user = users[0];
+      if (chosen !== null && !user.business_id) {
+        return res.status(403).json({
+          success: false,
+          code: "BUSINESS_NOT_ON_LOGIN",
+          message: "This business isn't on your login. Please sign in again.",
+        });
+      }
+
       if (
         !user.business_id ||
         (user.account_status !== "ACTIVE" && !allowSuspended)
@@ -90,7 +117,10 @@
 
       req.user = {
         userId: user.id,
-        businessId: user.business_id,
+        businessId: Number(user.business_id),
+        // The login's first business, which owns the others and pays.
+        homeBusinessId: Number(user.home_business_id),
+        billingBusinessId: Number(user.billing_business_id),
         name: user.name,
         email: user.email,
         role: user.role,

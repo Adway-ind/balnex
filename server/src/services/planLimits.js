@@ -15,6 +15,10 @@ const {
 
 const WARNING_PERCENT = 80;
 
+// The business that pays: an extra business's first business, or itself.
+const BILLING_ID_SQL =
+  "(SELECT COALESCE(billing_business_id, id) FROM businesses WHERE id = ?)";
+
 // Every shop's emails use the same account, which has a daily limit. This stops
 // reminders from using all of it, so password resets can still be sent. Set it
 // well below the email provider's limit.
@@ -52,13 +56,20 @@ async function loadPlan(db, businessId) {
      FROM business_subscriptions bs
      JOIN subscription_plans sp ON sp.id = bs.plan_id
      LEFT JOIN trial_plan_settings tps ON tps.id = 1
-     WHERE bs.business_id = ?
+     WHERE bs.business_id = ${BILLING_ID_SQL}
      ORDER BY bs.created_at DESC, bs.id DESC
      LIMIT 1`,
     [Number(businessId)],
   );
 
-  return rows[0] || null;
+  if (!rows[0]) return null;
+  // An extra business uses its login's first business's plan. Usage is still
+  // counted for the business itself.
+  return {
+    ...rows[0],
+    business_id: Number(businessId),
+    billing_business_id: Number(rows[0].business_id),
+  };
 }
 
 /**
@@ -73,7 +84,7 @@ async function lockPlan(connection, businessId) {
   const [rows] = await connection.execute(
     `SELECT id
        FROM business_subscriptions
-      WHERE business_id = ?
+      WHERE business_id = ${BILLING_ID_SQL}
       ORDER BY created_at DESC, id DESC
       LIMIT 1
       FOR UPDATE`,
@@ -117,8 +128,10 @@ function getLimits(plan, now = new Date()) {
 
   if (!areLimitsOn(plan)) {
     // Before migration 012, invoices are the only limit here.
+    // Before businesses per login, every login had one business.
+    const before = { invoices: limits.invoices, businesses: 1 };
     return Object.fromEntries(
-      LIMIT_KEYS.map((key) => [key, key === "invoices" ? limits.invoices : null]),
+      LIMIT_KEYS.map((key) => [key, before[key] ?? null]),
     );
   }
   if (isTrial(plan)) {
@@ -230,6 +243,14 @@ async function countUsage(db, plan, key, now = new Date()) {
           period.end && Math.floor(period.end / 1000),
         ],
       );
+    case "businesses":
+      // Every business on this login, the first one included.
+      return count(
+        `SELECT COUNT(*) AS used
+           FROM businesses
+          WHERE id = ? OR billing_business_id = ?`,
+        [plan.billing_business_id, plan.billing_business_id],
+      );
     case "customers":
       return count(
         `SELECT COUNT(*) AS used
@@ -275,7 +296,10 @@ const noPlanError = () =>
 function limitError(plan, key, limit) {
   const { name, code, period } = LIMITS[key];
   const trial = areLimitsOn(plan) && isTrial(plan);
-  const amount = `${limit.toLocaleString("en-IN")} ${name}`;
+  const amount =
+    limit === 1 && key === "businesses"
+      ? "1 business"
+      : `${limit.toLocaleString("en-IN")} ${name}`;
   const when = period === "MONTH" && !trial ? " each month" : "";
 
   return Object.assign(
@@ -487,6 +511,7 @@ async function getUsage(plan, now = new Date()) {
 }
 
 module.exports = {
+  BILLING_ID_SQL,
   areLimitsOn,
   countUsage,
   getLimits,

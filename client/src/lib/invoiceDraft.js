@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { accountKey } from "./businesses";
 
 /**
  * Keep an unfinished invoice or quotation while the user adds a customer or
@@ -12,13 +13,8 @@ const STORE = "balnex:invoice-draft";
 let inMemory = {};
 
 function storageKey() {
-  let userId = "user";
-
-  try {
-    userId = JSON.parse(localStorage.getItem("balnex_user"))?.id ?? "user";
-  } catch {
-    // Use the shared name.
-  }
+  // Each business on a login keeps its own.
+  const userId = accountKey();
 
   return `${STORE}:${userId}`;
 }

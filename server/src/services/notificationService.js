@@ -32,7 +32,9 @@ async function createNotification({
     const [users] = await connection.execute(
       `SELECT id, email, name
        FROM users
-       WHERE id = ? AND business_id = ?
+       WHERE id = ?
+         AND business_id = (SELECT COALESCE(billing_business_id, id)
+                              FROM businesses WHERE id = ?)
        LIMIT 1`,
       [userId, businessId],
     );
@@ -207,7 +209,8 @@ async function notifyBusinessUsers({
   const [users] = await pool.execute(
     `SELECT id
      FROM users
-     WHERE business_id = ?
+     WHERE business_id = (SELECT COALESCE(billing_business_id, id)
+                            FROM businesses WHERE id = ?)
      ORDER BY id`,
     [businessId],
   );

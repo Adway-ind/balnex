@@ -40,6 +40,13 @@ const LIMITS = {
     period: "DAY",
     code: "CHAT_DAILY_LIMIT_REACHED",
   },
+  // How many businesses one login can have. They share one subscription.
+  businesses: {
+    label: "Businesses per login",
+    name: "businesses",
+    period: null,
+    code: "BUSINESS_LIMIT_REACHED",
+  },
 };
 
 const LIMIT_KEYS = Object.keys(LIMITS);
@@ -53,6 +60,7 @@ const DEFAULT_LIMITS = {
   reminder_emails: 50,
   gstin_checks: 5,
   chat_questions: 20,
+  businesses: 1,
 };
 
 const DEFAULT_TRIAL_LIMITS = {
@@ -62,6 +70,7 @@ const DEFAULT_TRIAL_LIMITS = {
   reminder_emails: 5,
   gstin_checks: 3,
   chat_questions: 20,
+  businesses: 1,
 };
 
 const MAX_LIMIT = 2147483647;

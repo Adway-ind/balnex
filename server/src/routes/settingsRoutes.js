@@ -75,8 +75,7 @@ router.get("/", async (req, res) => {
        FROM businesses b
 
        JOIN users u
-         ON u.business_id = b.id
-        AND u.id = ?
+         ON u.id = ?
 
        JOIN business_settings s
          ON s.business_id = b.id
@@ -297,7 +296,7 @@ router.patch("/account", async (req, res) => {
       `UPDATE users
        SET name = ?, email = ?
        WHERE id = ? AND business_id = ?`,
-      [cleanName, cleanEmail, req.user.userId, req.user.businessId],
+      [cleanName, cleanEmail, req.user.userId, req.user.homeBusinessId],
     );
 
     return res.json({
@@ -1258,7 +1257,7 @@ router.patch("/password", async (req, res) => {
        FROM users
        WHERE id = ? AND business_id = ?
        LIMIT 1`,
-      [req.user.userId, req.user.businessId],
+      [req.user.userId, req.user.homeBusinessId],
     );
 
     if (
@@ -1278,7 +1277,7 @@ router.patch("/password", async (req, res) => {
        SET password_hash = ?,
            token_version = token_version + 1
        WHERE id = ? AND business_id = ?`,
-      [passwordHash, req.user.userId, req.user.businessId],
+      [passwordHash, req.user.userId, req.user.homeBusinessId],
     );
 
     return res.json({

@@ -63,6 +63,7 @@ const chatRoutes = require("./routes/chatRoutes");
 const platformAdminSecurityRoutes = require("./routes/platformAdminSecurityRoutes");
 const stockRoutes = require("./routes/stockRoutes");
 const tallyImportRoutes = require("./routes/tallyImportRoutes");
+const businessRoutes = require("./routes/businessRoutes");
 const {
   apiLimiter,
   businessLoginLimiter,
@@ -210,6 +211,7 @@ app.use("/api/chat", chatRoutes);
 
 app.use("/api/stock", stockRoutes);
 app.use("/api/imports/tally", tallyImportRoutes);
+app.use("/api/businesses", businessRoutes);
 
 // =====================================================
 // PLATFORM ADMIN AUTHENTICATION

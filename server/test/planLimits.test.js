@@ -69,6 +69,8 @@ test("only invoices are limited until the new limits are on", () => {
       reminder_emails: null,
       gstin_checks: null,
       chat_questions: null,
+      // Every login had one business before.
+      businesses: 1,
     });
   }
 });
@@ -121,12 +123,17 @@ test("the file that turns limits on has the approved values", turnOnTest, () => 
     [10000, 10000, 1500, 200, 250],
     [20, 50, 50, 5, 3, 20],
   ]);
-  for (const planLimits of saved.slice(0, 3)) {
-    assert.equal(checkLimits(planLimits, PLAN_LIMIT_KEYS), "");
-  }
+  // Migration 019 adds businesses per login: Basic 1, Pro 2, Premium 5.
+  const businesses = [1, 2, 5];
+  saved.slice(0, 3).forEach((planLimits, index) => {
+    assert.equal(
+      checkLimits({ ...planLimits, businesses: businesses[index] }, PLAN_LIMIT_KEYS),
+      "",
+    );
+  });
   // The defaults are the lowest approved limits.
-  assert.deepEqual(DEFAULT_LIMITS, { invoices: 100, ...saved[0] });
-  assert.deepEqual(DEFAULT_TRIAL_LIMITS, saved[3]);
+  assert.deepEqual(DEFAULT_LIMITS, { invoices: 100, ...saved[0], businesses: 1 });
+  assert.deepEqual(DEFAULT_TRIAL_LIMITS, { ...saved[3], businesses: 1 });
 
   const codes = [...sql.matchAll(/'(\[(?:"[A-Z_]+",?)*\])'/g)].flatMap(
     ([, json]) => JSON.parse(json),

@@ -33,7 +33,20 @@ const TEXT = {
     many: "chat questions",
     action: "ask",
   },
+  // A total, like customers, but businesses can't be deleted to free a space.
+  // Using all of them is normal, so it never shows a warning.
+  businesses: {
+    label: "Businesses per login",
+    one: "business",
+    many: "businesses",
+    action: "add",
+    total: true,
+    quiet: true,
+  },
 };
+
+/** True for limits that count what the shop has now, not each month. */
+const isTotal = (key) => Boolean(TEXT[key].free || TEXT[key].total);
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June", "July",
@@ -66,7 +79,7 @@ const getName = (key, count) => TEXT[key][count === 1 ? "one" : "many"];
 const isTrialTotal = (usage) => usage.limits_on && usage.is_trial;
 
 function getPeriod(item, usage) {
-  if (TEXT[item.key].free) return "";
+  if (isTotal(item.key)) return "";
   if (item.key === "chat_questions") return "today";
   return isTrialTotal(usage) ? "in your trial" : "this month";
 }
@@ -86,6 +99,9 @@ const getFreeText = (item) => {
   return `${TEXT[item.key].free} ${count === 1 ? "one" : formatLimit(count)} to add another.`;
 };
 
+/** True for limits that are fine to use up, such as businesses. */
+export const isQuietLimit = (key) => Boolean(TEXT[key]?.quiet);
+
 /** Leave out limits that this version doesn't know. */
 export const getItems = (usage) =>
   (usage?.limits || []).filter((item) => TEXT[item.key]);
@@ -99,7 +115,8 @@ export function describeUsage(item, usage) {
     label: period && period !== "in your trial" ? `${label} ${period}` : label,
     used: formatLimit(item.used),
     limit: formatLimit(item.limit),
-    level: item.level,
+    // Using every business is normal, so it isn't shown as a problem.
+    level: TEXT[item.key].quiet ? "OK" : item.level,
     percent: 0,
   };
 
@@ -117,7 +134,9 @@ export function describeUsage(item, usage) {
   if (item.level === "FULL") {
     const note = free
       ? getFreeText(item)
-      : reset
+      : TEXT[item.key].total
+        ? `Upgrade your plan to ${action} more.`
+        : reset
         ? `You can ${action} more from ${reset}.`
         : `Choose a plan to ${action} more.`;
     return {
@@ -136,7 +155,7 @@ export function describeUsage(item, usage) {
     percent,
     note: reset
       ? `${left} until ${reset}`
-      : free
+      : isTotal(item.key)
         ? left
         : `${left} in your trial`,
   };
@@ -158,7 +177,7 @@ export const getPlanLimits = (plan) =>
       label:
         key === "chat_questions"
           ? `${TEXT[key].label} each day`
-          : TEXT[key].free
+          : isTotal(key)
             ? TEXT[key].label
             : `${TEXT[key].label} each month`,
       value: formatLimit(getPlanLimit(plan, key)),
@@ -195,9 +214,9 @@ export function describeLimit(item, { usage, subscription, plans, active }) {
 
   if (item.limit === 0) {
     title = `Your ${trial ? "trial" : "plan"} doesn't include ${many}`;
-  } else if (free) {
+  } else if (isTotal(item.key)) {
     title = `You have ${formatLimit(item.used)} ${getName(item.key, item.used)}. Your ${trial ? "trial" : "plan"} includes up to ${formatLimit(item.limit)}.`;
-    text.push(getFreeText(item));
+    if (free) text.push(getFreeText(item));
   } else {
     title = `You've used ${item.limit === 1 ? "your" : "all"} ${formatLimit(item.limit)} ${getName(item.key, item.limit)} ${getPeriod(item, usage)}`;
     if (reset) text.push(`You can ${action} more from ${reset}.`);
@@ -208,7 +227,7 @@ export function describeLimit(item, { usage, subscription, plans, active }) {
   } else if (next) {
     text.push(
       `${next.name} includes ${formatLimit(getPlanLimit(next, item.key)).toLowerCase()}${
-        free ? "" : item.key === "chat_questions" ? " a day" : " a month"
+        isTotal(item.key) ? "" : item.key === "chat_questions" ? " a day" : " a month"
       }.`,
     );
   } else if (subscription && plans) {
@@ -240,10 +259,10 @@ export function describeWarning(item, usage) {
   const used = `${formatLimit(item.used)} of ${formatLimit(item.limit)}`;
 
   return {
-    title: TEXT[item.key].free
+    title: isTotal(item.key)
       ? `You can add ${formatLimit(left)} more ${name}`
       : `You have ${formatLimit(left)} ${name} left ${period}`,
-    text: `${TEXT[item.key].free ? "You have" : "You've used"} ${used}.${
+    text: `${isTotal(item.key) ? "You have" : "You've used"} ${used}.${
       reset
         ? ` Your limit resets ${item.key === "chat_questions" ? "at" : "on"} ${reset}.`
         : ""
@@ -269,7 +288,10 @@ export const getWarningId = (item, subscription) =>
 /** Return the most urgent limit that isn't hidden, or undefined. */
 export function getMostUrgent(usage, subscription, hidden = []) {
   const items = getItems(usage).filter(
-    (item) => item.limit && !hidden.includes(getWarningId(item, subscription)),
+    (item) =>
+      item.limit &&
+      !TEXT[item.key].quiet &&
+      !hidden.includes(getWarningId(item, subscription)),
   );
 
   return (

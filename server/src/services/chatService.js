@@ -137,8 +137,9 @@ function withUserLock({ businessId, userId }, run) {
       await connection.beginTransaction();
       // This must come first, so later reads include earlier requests.
       await connection.execute(
-        "SELECT id FROM users WHERE id = ? AND business_id = ? FOR UPDATE",
-        [userId, businessId],
+        // The login was already checked, and may be in an extra business.
+        "SELECT id FROM users WHERE id = ? FOR UPDATE",
+        [userId],
       );
 
       const result = await run(connection);

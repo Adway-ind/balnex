@@ -173,7 +173,8 @@ router.get("/current", requireAuth, async (req, res) => {
    WHERE bs.business_id = ?
    ORDER BY bs.id DESC
    LIMIT 1`,
-      [req.user.businessId],
+      // Extra businesses use their login's first business's plan.
+      [req.user.billingBusinessId],
     );
 
     const subscription = rows[0]
@@ -239,7 +240,8 @@ router.post("/checkout", requireAuth, async (req, res) => {
     const planId = Number(req.body.planId);
     const billingCycle = String(req.body.billingCycle || "").toUpperCase();
 
-    const businessId = req.user.businessId;
+    // One payment covers every business on the login.
+    const businessId = req.user.billingBusinessId;
 
     if (
       !Number.isInteger(planId) ||
@@ -510,7 +512,7 @@ router.post("/verify-payment", requireAuth, async (req, res) => {
 
     const result = await activateSubscriptionPayment({
       payment,
-      businessId: req.user.businessId,
+      businessId: req.user.billingBusinessId,
     });
 
     // This isn't a success, because the plan hasn't changed. Older versions of

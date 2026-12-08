@@ -26,6 +26,8 @@ function createToken(user) {
   return jwt.sign(
     {
       userId: user.id,
+      // The business in use. Without it, the login's first business is used.
+      ...(user.businessId ? { businessId: Number(user.businessId) } : {}),
       tokenVersion: Number(user.token_version ?? 0),
     },
     process.env.JWT_SECRET,
@@ -1225,10 +1227,10 @@ router.get("/profile", requireAuth, async (req, res) => {
          u.business_id,
          b.name AS business_name
        FROM users u
-       LEFT JOIN businesses b ON b.id = u.business_id
+       LEFT JOIN businesses b ON b.id = ?
        WHERE u.id = ?
        LIMIT 1`,
-      [req.user.userId],
+      [req.user.businessId, req.user.userId],
     );
 
     if (rows.length === 0) {
@@ -1247,7 +1249,8 @@ router.get("/profile", requireAuth, async (req, res) => {
         name: user.name,
         email: user.email,
         role: user.role,
-        businessId: user.business_id,
+        businessId: req.user.businessId,
+        homeBusinessId: req.user.homeBusinessId,
         businessName: user.business_name,
       },
     });
@@ -1262,3 +1265,4 @@ router.get("/profile", requireAuth, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.createToken = createToken;

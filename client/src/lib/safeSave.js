@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import api from "../services/api";
+import { accountKey } from "./businesses";
 
 const TIMEOUT_MS = 30000;
 
@@ -18,13 +19,8 @@ const running = {};
 const listeners = new Set();
 
 function storageKey(kind) {
-  let userId = "user";
-
-  try {
-    userId = JSON.parse(localStorage.getItem("balnex_user"))?.id ?? "user";
-  } catch {
-    // Use the shared name.
-  }
+  // Each business on a login keeps its own.
+  const userId = accountKey();
 
   return `balnex:pending-${kind}:${userId}`;
 }
