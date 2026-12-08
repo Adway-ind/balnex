@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import api from "../services/api";
 import PendingSave from "./PendingSave";
 import { PlanLimit } from "./PlanUsage";
 import { isCountedUnit, UNIT_SUGGESTIONS } from "../lib/products";
 import { saveError, saveSafely } from "../lib/safeSave";
+import { apiError } from "../lib/shop";
 import { Button, ErrorMessage } from "./ui";
 
 const fieldClass =
@@ -50,24 +51,56 @@ export default function NewProductForm({ onClose, onSaved, forQuote = false }) {
   });
   // A new product follows its unit until the box is changed by hand.
   const [wholeTouched, setWholeTouched] = useState(false);
+  const [newCategory, setNewCategory] = useState("");
+  const [addingCategory, setAddingCategory] = useState(false);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const firstField = useRef(null);
 
   const update = (change) => setForm((current) => ({ ...current, ...change }));
 
+  const loadCategories = useCallback(async () => {
+    const { data } = await api.get("/stock/categories");
+    const active = (data.data || []).filter(
+      (item) => Number(item.is_active) === 1,
+    );
+    setCategories(active);
+    return active;
+  }, []);
+
   useEffect(() => {
     firstField.current?.focus();
-    api
-      .get("/stock/categories")
-      .then(({ data }) =>
-        setCategories(
-          (data.data || []).filter((item) => Number(item.is_active) === 1),
-        ),
-      )
-      // A product can be saved without a category.
-      .catch(() => setCategories([]));
-  }, []);
+    // A product can be saved without a category.
+    loadCategories().catch(() => setCategories([]));
+  }, [loadCategories]);
+
+  // Add a category for this product, then choose it.
+  const addCategory = async () => {
+    const name = newCategory.trim();
+    if (!name) return setProblem("Enter a category name.");
+    if (name.length > 100) {
+      return setProblem("A category name can have up to 100 characters.");
+    }
+
+    const sameName = (item) => item.name.toLowerCase() === name.toLowerCase();
+    setAddingCategory(true);
+    setProblem("");
+    try {
+      // It may already be there, even if it was added in another tab.
+      let added = (await loadCategories()).find(sameName);
+      if (!added) {
+        await api.post("/stock/categories", { name, description: null });
+        added = (await loadCategories()).find(sameName);
+      }
+      if (added) update({ category: String(added.id) });
+      setNewCategory("");
+    } catch (err) {
+      setProblem(apiError(err, "Unable to add the category."));
+    } finally {
+      setAddingCategory(false);
+    }
+    return undefined;
+  };
 
   const finish = (response) => {
     const product = response?.data?.data;
@@ -84,7 +117,7 @@ export default function NewProductForm({ onClose, onSaved, forQuote = false }) {
   const save = async (event) => {
     event.preventDefault();
 
-    if (busy) return undefined;
+    if (busy || addingCategory) return undefined;
     if (!form.name.trim()) return setProblem("Enter a name.");
     if (!form.unit.trim()) return setProblem("Enter a unit, such as pcs or kg.");
     if (!isAmount(form.sellingPrice)) {
@@ -229,6 +262,35 @@ export default function NewProductForm({ onClose, onSaved, forQuote = false }) {
                 ))}
               </select>
             </Field>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div className="flex-1">
+              <Field label="New category (optional)">
+                <input
+                  value={newCategory}
+                  maxLength={100}
+                  placeholder="e.g. Wiring accessories"
+                  onChange={(event) => setNewCategory(event.target.value)}
+                  // Add the category instead of saving the product.
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      if (!busy && !addingCategory) addCategory();
+                    }
+                  }}
+                  className={fieldClass}
+                />
+              </Field>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={addCategory}
+              disabled={busy || addingCategory}
+            >
+              {addingCategory ? "Adding..." : "Add category"}
+            </Button>
           </div>
 
           <label className="flex items-start gap-3 rounded-lg border border-slate-200 p-3">
