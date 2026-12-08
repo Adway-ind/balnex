@@ -25,6 +25,7 @@ import {
   TREATMENT_LABELS,
   TYPE_LABELS,
 } from "../lib/invoice";
+import NewProductForm from "./NewProductForm";
 import NewServiceForm from "./NewServiceForm";
 import PendingSave from "./PendingSave";
 import { PlanLimit } from "./PlanUsage";
@@ -462,6 +463,7 @@ function ItemCard({
   onTreatment,
   onRemove,
   onNewService,
+  onNewProduct,
   onServiceType,
 }) {
   const [typeError, setTypeError] = useState("");
@@ -543,42 +545,47 @@ function ItemCard({
       )}
 
       {line.kind === "PRODUCT" && (
-        <Field
-          label="Product"
-          hint={
-            product
-              ? `${Number(product.stock_quantity)} ${product.unit} in stock`
-              : products.length
-                ? undefined
-                : "Add products in Stock first."
-          }
-        >
-          <select
-            value={line.itemId || ""}
-            onChange={(event) => onItem(event.target.value)}
-            className={fieldClass}
-          >
-            <option value="">
-              {products.length ? "Choose a product" : "No products yet"}
-            </option>
-            {products.map((item) => {
-              const left = Number(item.stock_quantity);
-
-              return (
-                <option
-                  key={item.id}
-                  value={item.id}
-                  disabled={left <= 0 && Number(item.id) !== line.itemId}
-                >
-                  {item.name}
-                  {item.sku ? ` (${item.sku})` : ""} –{" "}
-                  {formatMoney(item.selling_price)},{" "}
-                  {left > 0 ? `${left} ${item.unit} left` : "out of stock"}
+        <div className="space-y-1">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <Field label="Product" className="min-w-0 flex-1">
+              <select
+                value={line.itemId || ""}
+                onChange={(event) => onItem(event.target.value)}
+                className={fieldClass}
+              >
+                <option value="">
+                  {products.length ? "Choose a product" : "No products yet"}
                 </option>
-              );
-            })}
-          </select>
-        </Field>
+                {products.map((item) => {
+                  const left = Number(item.stock_quantity);
+
+                  return (
+                    <option
+                      key={item.id}
+                      value={item.id}
+                      disabled={left <= 0 && Number(item.id) !== line.itemId}
+                    >
+                      {item.name}
+                      {item.sku ? ` (${item.sku})` : ""} –{" "}
+                      {formatMoney(item.selling_price)},{" "}
+                      {left > 0 ? `${left} ${item.unit} left` : "out of stock"}
+                    </option>
+                  );
+                })}
+              </select>
+            </Field>
+            <Button type="button" variant="secondary" onClick={onNewProduct}>
+              <Plus size={17} /> New product
+            </Button>
+          </div>
+          {(product || !products.length) && (
+            <p className="text-xs text-slate-600">
+              {product
+                ? `${Number(product.stock_quantity)} ${product.unit} in stock`
+                : "No products yet. Add one with New product."}
+            </p>
+          )}
+        </div>
       )}
 
       {line.kind === "SERVICE" && line.itemId && usesGst && !line.supplyType && (
@@ -801,6 +808,8 @@ export default function InvoiceForm({
   );
   // The item that a new service will be added to.
   const [serviceLine, setServiceLine] = useState(null);
+  // The item that a new product will be added to.
+  const [productLine, setProductLine] = useState(null);
   // After the first try, check again with every change. This clears each
   // message as soon as its problem is fixed.
   const [tried, setTried] = useState(false);
@@ -974,13 +983,16 @@ export default function InvoiceForm({
     }
 
     const product = products.find((item) => String(item.id) === id);
-    if (!product) return undefined;
+    if (product) applyProduct(line.key, product);
+    return undefined;
+  };
 
-    return updateLine(line.key, (current, currentForm) =>
+  const applyProduct = (key, product) =>
+    updateLine(key, (current, currentForm) =>
       applyTax(
         {
           ...newLine("PRODUCT"),
-          key: line.key,
+          key,
           quantity: current.quantity,
           itemId: Number(product.id),
           description: product.name,
@@ -994,7 +1006,6 @@ export default function InvoiceForm({
         Number(product.gst_rate) || 0,
       ),
     );
-  };
 
   // Save what an older service is, so it can be used on GST invoices.
   const saveServiceType = async (line, supplyType) => {
@@ -1305,6 +1316,7 @@ export default function InvoiceForm({
                       }))
                     }
                     onNewService={() => setServiceLine(line.key)}
+                    onNewProduct={() => setProductLine(line.key)}
                     onServiceType={saveServiceType}
                   />
                 ))}
@@ -1446,6 +1458,26 @@ export default function InvoiceForm({
             }));
             applyService(serviceLine, service);
             setServiceLine(null);
+          }}
+        />
+      )}
+
+      {productLine && (
+        <NewProductForm
+          forQuote={isQuote}
+          onClose={() => setProductLine(null)}
+          onSaved={(product) => {
+            setOptions((current) => ({
+              ...current,
+              products: [
+                ...current.products.filter(
+                  (item) => Number(item.id) !== Number(product.id),
+                ),
+                product,
+              ],
+            }));
+            applyProduct(productLine, product);
+            setProductLine(null);
           }}
         />
       )}
