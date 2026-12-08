@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import api from "../services/api";
+import { useAddFromInvoice } from "../lib/invoiceDraft";
 import InvoicePlaces from "../components/InvoicePlaces";
 import { PlanLimit } from "../components/PlanUsage";
 import SendOptions from "../components/SendOptions";
@@ -186,6 +187,9 @@ export default function Companies() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  // Opened from an invoice: go back to it after adding the company.
+  const fromInvoice = useAddFromInvoice(() => setShowAddForm(true));
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -472,6 +476,8 @@ export default function Companies() {
         );
       }
 
+      if (fromInvoice.finish(created.id)) return;
+
       setForm(EMPTY_COMPANY_FORM);
       setGstVerification(null);
       setGstError("");
@@ -659,6 +665,7 @@ export default function Companies() {
     setForm(EMPTY_COMPANY_FORM);
     setGstVerification(null);
     setGstError("");
+    fromInvoice.finish();
   };
 
   return (

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { BadgeCheck, Plus, Search, Trash2, X } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import api from "../services/api";
+import { keepDraft } from "../lib/invoiceDraft";
 import { addDays, apiError, formatMoney, indiaToday } from "../lib/shop";
 import { loadAllProducts } from "../lib/products";
 import { saveError, saveSafely } from "../lib/safeSave";
@@ -111,7 +113,7 @@ function hasCompanies(subscription) {
   );
 }
 
-function CustomerSearch({ type, onChoose }) {
+function CustomerSearch({ type, onChoose, onAdd }) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [result, setResult] = useState(null);
@@ -219,14 +221,13 @@ function CustomerSearch({ type, onChoose }) {
         )}
       </ul>
 
-      <a
-        href={type === "COMPANY" ? "/companies" : "/customers"}
-        target="_blank"
-        rel="noreferrer"
+      <button
+        type="button"
+        onClick={() => onAdd(type)}
         className="inline-flex min-h-11 items-center text-sm font-semibold text-brand-700 hover:underline"
       >
-        {type === "COMPANY" ? "Add a company" : "Add a customer"} in a new tab
-      </a>
+        {type === "COMPANY" ? "Add a company" : "Add a customer"}
+      </button>
     </div>
   );
 }
@@ -758,7 +759,8 @@ const QUOTE_VALID_DAYS = 15;
 /**
  * The New invoice form. With mode "quote" it saves a quotation instead: no
  * stock check or plan limit, and "Valid till" in place of the due date. With
- * `quotation`, it makes a bill from that quote, filled in from it.
+ * `quotation`, it makes a bill from that quote, filled in from it. With
+ * `draft`, it opens again as it was before the user went to add a customer.
  */
 export default function InvoiceForm({
   initialCustomerId,
@@ -766,16 +768,24 @@ export default function InvoiceForm({
   onCreated,
   mode = "invoice",
   quotation = null,
+  draft = null,
 }) {
+  const navigate = useNavigate();
+  // After adding a customer, choose that one. Otherwise the user had none.
+  const startCustomerId = draft ? draft.newCustomerId : initialCustomerId;
   const isQuote = mode === "quote";
   const noun = isQuote ? "quotation" : "invoice";
   const [options, setOptions] = useState(null);
   const [loadError, setLoadError] = useState("");
-  const [customerType, setCustomerType] = useState("INDIVIDUAL");
+  const [customerType, setCustomerType] = useState(
+    draft?.customerType || "INDIVIDUAL",
+  );
   const [customer, setCustomer] = useState(null);
   const [addressDraft, setAddressDraft] = useState(null);
   const [form, setForm] = useState(() =>
-    quotation?.form
+    draft?.form
+      ? draft.form
+      : quotation?.form
       ? // A bill made from a quote is dated today, with the usual due date.
         { ...quotation.form, invoiceDate: indiaToday(), dueDate: "" }
       : {
@@ -808,13 +818,13 @@ export default function InvoiceForm({
           loadAllProducts(),
           // Without a plan check, the form still works for individuals.
           api.get("/subscriptions/current").catch(() => null),
-          initialCustomerId ? api.get("/customers") : null,
+          startCustomerId ? api.get("/customers") : null,
         ]);
       const types = getInvoiceTypes(
         settings.data.data?.gst_registration_type,
       );
       const initial = customers?.data.data.find(
-        (item) => Number(item.id) === Number(initialCustomerId),
+        (item) => Number(item.id) === Number(startCustomerId),
       );
 
       setOptions({
@@ -846,7 +856,7 @@ export default function InvoiceForm({
         apiError(err, "Unable to load what's needed for an invoice."),
       );
     }
-  }, [initialCustomerId]);
+  }, [startCustomerId]);
 
   useEffect(() => {
     load();
@@ -873,6 +883,26 @@ export default function InvoiceForm({
           : line,
       ),
     }));
+
+  // Keep this form while the user adds a customer or company, then come back.
+  const addCustomer = (type) => {
+    if (saving) return;
+    navigate(
+      keepDraft(
+        {
+          page: isQuote || quotation ? "/quotations" : "/invoices",
+          mode,
+          quotation,
+          customerType: type,
+          form: {
+            ...form,
+            lines: form.lines.map(({ available: _available, ...line }) => line),
+          },
+        },
+        type,
+      ),
+    );
+  };
 
   const close = () => {
     const started = customer || form.lines.some((line) => line.kind);
@@ -1164,6 +1194,7 @@ export default function InvoiceForm({
                       key={customerType}
                       type={options.companies ? customerType : "INDIVIDUAL"}
                       onChoose={setCustomer}
+                      onAdd={addCustomer}
                     />
                   </>
                 )}

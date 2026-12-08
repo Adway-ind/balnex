@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import api from "../services/api";
+import { useAddFromInvoice } from "../lib/invoiceDraft";
 import { PlanLimit } from "../components/PlanUsage";
 
 import {
@@ -268,6 +269,14 @@ export default function Customers() {
     setModalOpen(true);
   }
 
+  // Opened from an invoice: go back to it after adding the customer.
+  const fromInvoice = useAddFromInvoice(openCreateModal);
+
+  function closeModal() {
+    setModalOpen(false);
+    if (!editCustomer) fromInvoice.finish();
+  }
+
   function openCustomerDetails(customer) {
     setSelectedCustomer(customer);
 
@@ -529,7 +538,9 @@ export default function Customers() {
 
         setSuccessMessage("Customer profile updated.");
       } else {
-        await api.post("/customers", payload);
+        const response = await api.post("/customers", payload);
+
+        if (fromInvoice.finish(response.data?.data?.id)) return;
 
         setSuccessMessage("Customer onboarded successfully.");
       }
@@ -1194,7 +1205,7 @@ export default function Customers() {
 
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={closeModal}
                 className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-200/60 hover:text-slate-600"
               >
                 <X size={18} />
@@ -1516,7 +1527,7 @@ export default function Customers() {
             <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-100 bg-slate-50/60 px-6 py-4">
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={closeModal}
                 disabled={saving}
                 className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
               >

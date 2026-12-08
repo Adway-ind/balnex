@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import api from "../services/api";
+import { RESUME_PARAM, takeDraft } from "../lib/invoiceDraft";
 import InvoiceForm from "../components/InvoiceForm";
 import PendingSave from "../components/PendingSave";
 import InvoicePlaces from "../components/InvoicePlaces";
@@ -263,6 +265,9 @@ export default function Invoices({
 
   // Companies opens the form straight away.
   const [open, setOpen] = useState(embedded);
+  // The unfinished form kept while the user added a customer.
+  const [draft, setDraft] = useState(null);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [success, setSuccess] = useState("");
   const [sharingId, setSharingId] = useState(null);
   const [downloadingId, setDownloadingId] = useState(null);
@@ -298,6 +303,17 @@ export default function Invoices({
   useEffect(() => {
     load();
   }, [load]);
+
+  // Open the form again as it was, after adding a customer from it.
+  useEffect(() => {
+    if (embedded || !searchParams.get(RESUME_PARAM)) return;
+    const kept = takeDraft("/invoices");
+    if (kept) {
+      setDraft(kept);
+      setOpen(true);
+    };
+    setSearchParams({}, { replace: true });
+  }, [embedded, searchParams, setSearchParams]);
 
   // If the page is still open after midnight, the filters move to the new day
   // the next time it updates.
@@ -428,6 +444,7 @@ export default function Invoices({
   // Close the form, so the same invoice can't be created again.
   async function finishInvoice() {
     setOpen(false);
+    setDraft(null);
     setSuccess("Invoice generated and recorded successfully.");
 
     if (embedded && onInvoiceCreated) {
@@ -1203,7 +1220,12 @@ export default function Invoices({
       {open && (
         <InvoiceForm
           initialCustomerId={initialCustomerId}
-          onClose={() => (embedded ? onClose?.() : setOpen(false))}
+          draft={draft}
+          onClose={() => {
+            setDraft(null);
+            if (embedded) onClose?.();
+            else setOpen(false);
+          }}
           onCreated={finishInvoice}
         />
       )}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   CheckCircle2,
   Download,
@@ -11,6 +11,7 @@ import {
   XCircle,
 } from "lucide-react";
 import api from "../services/api";
+import { RESUME_PARAM, takeDraft } from "../lib/invoiceDraft";
 import InvoiceForm from "../components/InvoiceForm";
 import PendingSave from "../components/PendingSave";
 import {
@@ -61,8 +62,18 @@ export default function Quotations() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState("");
-  // { mode: "quote" } for a new quote, or { quotation } to make a bill.
+  // { mode: "quote" } for a new quote, or { quotation } to make a bill. With
+  // { draft }, the form opens again as it was before adding a customer.
   const [form, setForm] = useState(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Open the form again as it was, after adding a customer from it.
+  useEffect(() => {
+    if (!searchParams.get(RESUME_PARAM)) return;
+    const kept = takeDraft("/quotations");
+    if (kept) setForm({ mode: kept.mode, quotation: kept.quotation, draft: kept });
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const load = useCallback(async () => {
     setError("");
@@ -346,6 +357,7 @@ export default function Quotations() {
           mode={form.mode || "invoice"}
           quotation={form.quotation || null}
           initialCustomerId={form.quotation?.customer_id}
+          draft={form.draft || null}
           onClose={() => setForm(null)}
           onCreated={saved(form.mode === "quote")}
         />
