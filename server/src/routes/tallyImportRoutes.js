@@ -73,6 +73,61 @@ const isRealDate = (value) => {
 
 const formatDay = (value) => value.split("-").reverse().join("-");
 
+const LINE_KINDS = new Set(["BILL", "PAID_OUT", "OTHER", "OLD_BILL", "EARLIER"]);
+const MAX_LINES = 150;
+const MAX_ITEMS = 50;
+const paise = (rupees) => Math.round(rupees * 100);
+
+/**
+ * Check the Tally entries behind one customer's balance. They're for
+ * reference only, but they must add up to the balance exactly.
+ */
+function readLines(list, balance, name) {
+  if (list === undefined || list === null || balance <= 0) return { lines: [] };
+  const bad = { error: `The bills for ${name} don't add up to their balance. Check the files again.` };
+  if (!Array.isArray(list) || list.length > MAX_LINES) return bad;
+
+  const lines = [];
+  for (const line of list) {
+    if (!LINE_KINDS.has(line?.kind)) return bad;
+    const due = money(line.due);
+    const total = line.total === null || line.total === undefined ? null : money(line.total);
+    if (!due || (line.total != null && total === null)) return bad;
+    if (total !== null && paise(due) > paise(total)) return bad;
+    const date = line.date == null || line.date === "" ? null : line.date;
+    if (date !== null && !isRealDate(date)) return bad;
+
+    const items = Array.isArray(line.items) ? line.items.slice(0, MAX_ITEMS) : [];
+    const cleanItems = [];
+    for (const item of items) {
+      const itemName = text(item?.name, 150);
+      const itemAmount = money(item?.amount ?? 0);
+      if (!itemName || itemAmount === null) continue;
+      cleanItems.push({
+        name: itemName,
+        qty: text(item.qty, 40),
+        rate: text(item.rate, 40),
+        amount: itemAmount,
+      });
+    }
+
+    lines.push({
+      kind: line.kind,
+      type: text(line.type, 60) || null,
+      number: text(line.number, 60) || null,
+      date,
+      total,
+      due,
+      items: cleanItems,
+    });
+  }
+
+  if (lines.length && lines.reduce((sum, line) => sum + paise(line.due), 0) !== paise(balance)) {
+    return bad;
+  }
+  return { lines };
+}
+
 /**
  * Check the request and return the cleaned import, or an error message.
  * Each customer: name, and optional address, state, pincode, phone, email,
@@ -115,6 +170,9 @@ function readImport(body) {
       return { error: `The balance for ${name} isn't a valid amount.` };
     }
 
+    const read = readLines(item.lines, balance, name);
+    if (read.error) return { error: read.error };
+
     const phone = text(item.phone, 20);
     const email = text(item.email, 255).toLowerCase();
     const stateCode = getStateCode(item.state);
@@ -134,6 +192,7 @@ function readImport(body) {
       stateName: stateCode ? getStateName(stateCode) : null,
       balance,
       advance,
+      lines: read.lines,
     });
   }
 
@@ -343,6 +402,7 @@ router.post(
       const showPayment = Number(shop.show_payment_details) === 1;
       const label = `Balance from Tally as on ${formatDay(data.balanceDate)}`;
       let number = 0;
+      let linesAdded = 0;
 
       for (const customer of balances) {
         number += 1;
@@ -398,6 +458,31 @@ router.post(
           [insert.insertId, label, amount, amount, amount],
         );
         records.push(["INVOICE", insert.insertId]);
+
+        // The Tally entries behind this balance, if a Day Book was given.
+        if (customer.lines.length) {
+          await conn.query(
+            `INSERT INTO tally_balance_lines
+               (import_id, invoice_id, line_no, kind, voucher_type,
+                bill_number, bill_date, bill_total, amount_due, items_json)
+             VALUES ?`,
+            [
+              customer.lines.map((line, index) => [
+                importId,
+                insert.insertId,
+                index + 1,
+                line.kind,
+                line.type,
+                line.number,
+                line.date,
+                line.total === null ? null : line.total.toFixed(2),
+                line.due.toFixed(2),
+                line.items.length ? JSON.stringify(line.items) : null,
+              ]),
+            ],
+          );
+          linesAdded += customer.lines.length;
+        }
       }
 
       for (let start = 0; start < records.length; start += 500) {
@@ -416,6 +501,7 @@ router.post(
           customers_added: toAdd.length,
           balances_added: balances.length,
           balance_total: summary.balances.total,
+          bill_lines: linesAdded,
           phone_missing: summary.phone_missing,
           advances: summary.advances,
           already_in_balnex: summary.already_in_balnex,
@@ -430,7 +516,13 @@ router.post(
       if (replyToLimit(error, res)) return undefined;
       console.error("Tally import error:", error.message);
       if (error.code === "ER_NO_SUCH_TABLE") {
-        return sendError(res, 503, "Import from Tally isn't ready yet. Run migration 018.");
+        return sendError(
+          res,
+          503,
+          String(error.message).includes("tally_balance_lines")
+            ? "Bills from the Day Book can't be saved yet. Run migration 020."
+            : "Import from Tally isn't ready yet. Run migration 018.",
+        );
       }
       return sendError(res, 500, "Unable to import from Tally. Nothing was saved.");
     } finally {

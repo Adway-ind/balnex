@@ -39,6 +39,7 @@ const {
 const { getInvoiceAddresses } = require("../services/gst/invoiceAddress");
 const { markInvoiced } = require("./quotationRoutes");
 const { MAX_ADDRESS_LENGTH, readAddress } = require("../services/address");
+const { loadBalanceLines } = require("../services/tallyBalanceLines");
 
 const {
   claimRequest,
@@ -372,6 +373,12 @@ router.get("/:id", async (req, res) => {
       [id],
     );
 
+    // An opening balance from Tally can list the bills behind it.
+    const tallyLines =
+      invoices[0].invoice_type === "OPENING_BALANCE"
+        ? await loadBalanceLines(id)
+        : [];
+
     res.json({
       success: true,
 
@@ -379,6 +386,8 @@ router.get("/:id", async (req, res) => {
         ...invoices[0],
 
         items,
+
+        tally_lines: tallyLines,
       },
     });
   } catch (error) {

@@ -6,6 +6,7 @@ const { getPendingBalance } = require("./pendingBalanceService");
 const { areLimitsOn, loadPlan, useReminderEmail } = require("./planLimits");
 const acquirePlatformFeatureDispatch = require("../middleware/platformFeatureDispatch");
 const { startReminder, finishReminder } = require("./reminderHistoryService");
+const { loadBalanceLines } = require("./tallyBalanceLines");
 
 const reply = (status, body) => ({ status, body });
 
@@ -312,6 +313,11 @@ async function sendEmailReminder({
       showPending && !schedule
         ? await getPendingBalance({ businessId, invoiceId: invoice.id })
         : null;
+
+    // An opening balance from Tally lists the bills behind it.
+    if (invoice.invoice_type === "OPENING_BALANCE") {
+      invoice.tally_lines = await loadBalanceLines(invoice.id);
+    }
 
     const pdfBuffer = await createInvoicePdf(invoice, items, pending);
 

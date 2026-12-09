@@ -6,6 +6,7 @@ const { createInvoicePdf } = require("../services/invoicePdfService");
 const { sendEmailReminder } = require("../services/emailReminderService");
 const { getPendingBalance } = require("../services/pendingBalanceService");
 const requirePlatformFeature = require("../middleware/requirePlatformFeature");
+const { loadBalanceLines } = require("../services/tallyBalanceLines");
 
 router.use(requireAuth);
 
@@ -130,6 +131,11 @@ router.get("/invoice-pdf/:invoiceId", async (req, res) => {
       req.query.show_pending === "1"
         ? await getPendingBalance({ businessId, invoiceId: invoice.id })
         : null;
+
+    // An opening balance from Tally lists the bills behind it.
+    if (invoice.invoice_type === "OPENING_BALANCE") {
+      invoice.tally_lines = await loadBalanceLines(invoice.id);
+    }
 
     const pdfBuffer = await createInvoicePdf(invoice, items, pending);
 

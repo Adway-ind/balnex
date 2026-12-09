@@ -6,6 +6,7 @@ import InvoiceForm from "../components/InvoiceForm";
 import PendingSave from "../components/PendingSave";
 import InvoicePlaces from "../components/InvoicePlaces";
 import SendOptions from "../components/SendOptions";
+import TallyBalanceLines from "../components/TallyBalanceLines";
 import { getDateRange, isInRange } from "../lib/dateFilter";
 import { getInvoiceTypes } from "../lib/invoice";
 import { usePaged } from "../lib/usePaged";
@@ -1096,6 +1097,8 @@ export default function Invoices({
                       </tbody>
                     </table>
                   </div>
+
+                  <TallyBalanceLines lines={selectedInvoice.tally_lines} />
 
                   {/* Totals & Balance Summary */}
                   <div className="grid gap-5 sm:grid-cols-2">

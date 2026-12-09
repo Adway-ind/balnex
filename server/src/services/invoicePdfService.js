@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const PDFDocument = require("pdfkit");
 const QRCode = require("qrcode");
+const { describeLine } = require("./tallyBalanceLines");
 
 // Noto Sans has a rupee sign, which the built-in PDF fonts don't. Loaded
 // once. If the files are missing, bills use Helvetica and "Rs." instead.
@@ -622,6 +623,74 @@ function createInvoicePdf(invoice, items = [], pending = null) {
 
       y += rowH;
     });
+
+    // ---------------------------------------------------------------
+    // What makes up an opening balance from Tally
+    // ---------------------------------------------------------------
+
+    const tallyLines = Array.isArray(invoice.tally_lines) ? invoice.tally_lines : [];
+    if (tallyLines.length) {
+      const dueW = 110;
+      const textW = W - dueW - cellPadX * 3;
+      const day = (value) => (value ? value.split("-").reverse().join("-") : "");
+      const before = (line) =>
+        line.kind === "EARLIER"
+          ? `Balance from before ${day(line.bill_date) || "the Day Book"}`
+          : describeLine(line);
+
+      y += 13.5;
+      ensure(40);
+      eyebrow("What makes up this balance (from Tally)", LEFT, y, { width: W });
+      y += 12;
+      doc
+        .font(REGULAR)
+        .fontSize(7)
+        .fillColor(C.note)
+        .text(
+          "Latest entries first. Payments are taken to clear the oldest bills first.",
+          LEFT,
+          y,
+          { width: W },
+        );
+      y = doc.y + 6;
+
+      tallyLines.forEach((line, index) => {
+        const title = [before(line), line.kind === "EARLIER" ? "" : day(line.bill_date)]
+          .filter(Boolean)
+          .join(" · ");
+        const itemText = (line.items || [])
+          .map((item) =>
+            [item.name, item.qty && `${item.qty}`, item.rate && `@ ${item.rate}`]
+              .filter(Boolean)
+              .join(" "),
+          )
+          .join(", ");
+        const partial =
+          line.bill_total !== null && num(line.bill_total) - num(line.amount_due) > 0.004;
+        const dueText = partial
+          ? `${money(line.amount_due)} of ${money(line.bill_total)}`
+          : money(line.amount_due);
+
+        const titleH = doc.font(BOLD).fontSize(7.9).heightOfString(title, { width: textW });
+        const itemsH = itemText
+          ? doc.font(REGULAR).fontSize(7.2).heightOfString(itemText, { width: textW, lineGap: 1 })
+          : 0;
+        const rowH = cellPadY + titleH + (itemsH ? itemsH + 2 : 0) + cellPadY;
+        ensure(rowH);
+        if (index % 2 === 1) doc.rect(LEFT, y, W, rowH).fill(C.stripe);
+
+        doc.font(BOLD).fontSize(7.9).fillColor(C.body)
+          .text(title, LEFT + cellPadX, y + cellPadY, { width: textW });
+        if (itemText) {
+          doc.font(REGULAR).fontSize(7.2).fillColor(C.note)
+            .text(itemText, LEFT + cellPadX, y + cellPadY + titleH + 2, { width: textW, lineGap: 1 });
+        }
+        doc.font(BOLD).fontSize(7.9).fillColor(C.navy)
+          .text(dueText, LEFT + W - dueW - cellPadX, y + cellPadY, { width: dueW, align: "right" });
+        doc.moveTo(LEFT, y + rowH).lineTo(LEFT + W, y + rowH).lineWidth(0.5).strokeColor(C.line).stroke();
+        y += rowH;
+      });
+    }
 
     // ---------------------------------------------------------------
     // Notes and totals

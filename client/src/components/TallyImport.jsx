@@ -9,7 +9,12 @@ import {
 } from "lucide-react";
 import api from "../services/api";
 import PendingSave from "./PendingSave";
-import { combine, readBalances, readMasters } from "../lib/tallyImport";
+import {
+  combine,
+  readBalances,
+  readDayBook,
+  readMasters,
+} from "../lib/tallyImport";
 import { saveError, saveSafely } from "../lib/safeSave";
 import { apiError, formatDay, formatMoney, indiaToday } from "../lib/shop";
 
@@ -86,6 +91,7 @@ function Message({ tone = "error", children }) {
 export default function TallyImport() {
   const [mastersFile, setMastersFile] = useState(null);
   const [balancesFile, setBalancesFile] = useState(null);
+  const [dayBookFile, setDayBookFile] = useState(null);
   const [data, setData] = useState(null);
   const [preview, setPreview] = useState(null);
   const [balanceDate, setBalanceDate] = useState(indiaToday());
@@ -123,6 +129,8 @@ export default function TallyImport() {
       email: c.email,
       balance: c.balance,
       advance: c.advance,
+      // The Tally entries behind the balance, when a Day Book was given.
+      ...(c.lines?.length ? { lines: c.lines } : {}),
     })),
   });
 
@@ -145,8 +153,14 @@ export default function TallyImport() {
         throw new Error("No customers (Sundry Debtors) were found in this file.");
       }
       const balances = balancesFile ? await readBalances(balancesFile) : null;
-      const { customers, unmatched } = combine(masters, balances);
+      if (dayBookFile && !balances) {
+        throw new Error("Add the customer balances file too. The Day Book explains those balances.");
+      }
+      const dayBook = dayBookFile ? await readDayBook(dayBookFile) : null;
+      const { customers, unmatched } = combine(masters, balances, dayBook);
       const rows = {
+        dayBook: dayBook && { from: dayBook.from, to: dayBook.to, bills: dayBook.bills },
+        explained: customers.filter((c) => c.lines?.some((l) => l.kind === "BILL")).length,
         company: masters.company,
         customers,
         unmatched,
@@ -188,6 +202,7 @@ export default function TallyImport() {
     setData(null);
     setMastersFile(null);
     setBalancesFile(null);
+    setDayBookFile(null);
     loadHistory();
   };
 
@@ -273,10 +288,15 @@ export default function TallyImport() {
                 <b>Balances:</b> Display → Account Books → Group Summary →
                 Sundry Debtors → Alt+E → Format: XML (Data Interchange).
               </li>
+              <li>
+                <b>Day Book (optional):</b> Display → Day Book → F12: Format
+                Detailed, Show Inventory Details: Yes → Alt+F2: from the start
+                of the year → Alt+E → Format: XML (Data Interchange).
+              </li>
             </ol>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <FileBox
               label="Masters (Master.xml)"
               hint="Needed. Your customers come from Sundry Debtors."
@@ -288,6 +308,12 @@ export default function TallyImport() {
               hint="The Sundry Debtors group summary. Adds what each customer owes."
               file={balancesFile}
               onFile={setBalancesFile}
+            />
+            <FileBox
+              label="Day Book (optional)"
+              hint="Shows the bills and items behind each balance. Read on this computer, not uploaded."
+              file={dayBookFile}
+              onFile={setDayBookFile}
             />
           </div>
 
@@ -331,6 +357,16 @@ export default function TallyImport() {
                   : "No balances file"
               }
             />
+            {data.hasBalances && (
+              <Row
+                label="Bills behind the balances"
+                value={
+                  data.dayBook
+                    ? `${data.explained} customers · Day Book ${formatDay(data.dayBook.from)} to ${formatDay(data.dayBook.to)}, ${data.dayBook.bills} bills`
+                    : "No Day Book: balances show only the date"
+                }
+              />
+            )}
             {preview.skipped_balances.count > 0 && (
               <Row
                 label="Balances of skipped customers"
