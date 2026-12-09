@@ -9,7 +9,7 @@ export const getPendingBalance = (invoiceId) =>
 const invoiceName = (invoice) => invoice.invoice_number || `INV-${invoice.id}`;
 
 /** Return a phone number for a WhatsApp link, which needs the country code. */
-function whatsappPhone(phone) {
+export function whatsappPhone(phone) {
   const digits = String(phone || "").replace(/\D/g, "");
   return digits.length === 10 ? `91${digits}` : digits;
 }

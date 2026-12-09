@@ -219,6 +219,83 @@ router.get("/", async (req, res) => {
   }
 });
 
+// GET /api/invoices/customer/:customerId/dues
+// One customer's unpaid bills, oldest first, with what was billed on each,
+// so the shop can tell the customer exactly what they owe for.
+router.get("/customer/:customerId/dues", async (req, res) => {
+  try {
+    const customerId = Number(req.params.customerId);
+    if (!Number.isSafeInteger(customerId) || customerId <= 0) {
+      return res.status(400).json({ success: false, message: "Invalid customer ID" });
+    }
+
+    const [invoices] = await pool.execute(
+      `SELECT i.id, i.invoice_number, i.invoice_type,
+              DATE_FORMAT(i.invoice_date, '%Y-%m-%d') AS invoice_date,
+              DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date,
+              i.total_amount,
+              COALESCE(p.total_paid, 0) AS total_paid,
+              GREATEST(0, i.total_amount - COALESCE(p.total_paid, 0)) AS outstanding_balance
+         FROM invoices i
+         JOIN customers c
+           ON c.id = i.customer_id
+          AND c.business_id = i.business_id
+         LEFT JOIN (
+           SELECT invoice_id, SUM(amount) AS total_paid
+             FROM payments
+            GROUP BY invoice_id
+         ) p ON p.invoice_id = i.id
+        WHERE i.business_id = ?
+          AND i.customer_id = ?
+          AND i.status <> 'CANCELLED'
+          AND i.total_amount - COALESCE(p.total_paid, 0) > 0.004
+        ORDER BY i.due_date IS NULL, i.due_date, i.invoice_date, i.id
+        LIMIT 200`,
+      [req.user.businessId, customerId],
+    );
+
+    const ids = invoices.map((invoice) => invoice.id);
+    const items = new Map(ids.map((id) => [id, []]));
+    if (ids.length) {
+      const [rows] = await pool.query(
+        `SELECT invoice_id, description, quantity, unit_price, line_total
+           FROM invoice_items
+          WHERE invoice_id IN (?)
+          ORDER BY invoice_id, id`,
+        [ids],
+      );
+      for (const row of rows) {
+        items.get(row.invoice_id).push({
+          description: row.description,
+          quantity: Number(row.quantity),
+          unit_price: Number(row.unit_price),
+          line_total: Number(row.line_total),
+        });
+      }
+    }
+
+    const data = [];
+    for (const invoice of invoices) {
+      data.push({
+        ...invoice,
+        total_amount: Number(invoice.total_amount),
+        total_paid: Number(invoice.total_paid),
+        outstanding_balance: Number(invoice.outstanding_balance),
+        items: items.get(invoice.id),
+        tally_lines:
+          invoice.invoice_type === "OPENING_BALANCE"
+            ? await loadBalanceLines(invoice.id)
+            : [],
+      });
+    }
+
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error("Customer dues error:", error.message);
+    res.status(500).json({ success: false, message: "Failed to load this customer's dues" });
+  }
+});
+
 // GET /api/invoices/:id
 
 // What the customer owes, shown before an invoice is sent or shared.

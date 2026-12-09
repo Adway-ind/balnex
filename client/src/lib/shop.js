@@ -19,7 +19,18 @@ const indiaDate = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
-export const formatMoney = (value) => rupees.format(Number(value) || 0);
+const rupeesAndPaise = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+// "₹950" for whole rupees, "₹36,773.60" (not "₹36,773.6") with paise.
+export const formatMoney = (value) => {
+  const n = Number(value) || 0;
+  return (Math.round(n * 100) % 100 === 0 ? rupees : rupeesAndPaise).format(n);
+};
 
 export const indiaToday = () => indiaDate.format(new Date());
 

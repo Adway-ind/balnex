@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Download, MessageCircle, Phone, Search } from "lucide-react";
+import {
+  ChevronDown,
+  Download,
+  MessageCircle,
+  Phone,
+  Search,
+  Send,
+} from "lucide-react";
 import api from "../services/api";
+import TallyBalanceLines from "../components/TallyBalanceLines";
+import { duesMessage, itemText } from "../lib/duesMessage";
+import { whatsappPhone } from "../lib/shareInvoice";
+import { useShop } from "../lib/shopBrand";
 import {
   Button,
   EmptyState,
@@ -64,16 +75,80 @@ function groupByCustomer(invoices, today) {
 
 const lateText = (days) => `${days} ${days === 1 ? "day" : "days"} late`;
 
+const OPENING = "OPENING_BALANCE";
+
+/** What a bill was for, from the invoice list: its item names. */
+const billFor = (invoice) =>
+  invoice.invoice_type === OPENING
+    ? "Opening balance from Tally"
+    : invoice.service_descriptions || "No items listed";
+
+// Colours for how late a bill is.
+function lateTone(days) {
+  if (days <= 0) return "bg-slate-100 text-slate-700";
+  if (days <= 7) return "bg-amber-50 text-amber-800 ring-1 ring-amber-200";
+  if (days <= 30) return "bg-orange-50 text-orange-800 ring-1 ring-orange-200";
+  return "bg-rose-50 text-rose-800 ring-1 ring-rose-200";
+}
+
+function LateBadge({ days, due }) {
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${lateTone(days)}`}
+    >
+      {days > 0
+        ? lateText(days)
+        : due
+          ? `Due ${formatDay(due)}`
+          : "No due date"}
+    </span>
+  );
+}
+
+/** The items on one bill, loaded with the customer's details. */
+function BillItems({ bill }) {
+  if (bill.invoice_type === OPENING) {
+    return bill.tally_lines?.length ? (
+      <div className="mt-3">
+        <TallyBalanceLines lines={bill.tally_lines} />
+      </div>
+    ) : (
+      <p className="mt-2 text-sm text-slate-600">
+        Balance brought from Tally. Import the Day Book to see its bills.
+      </p>
+    );
+  }
+  if (!bill.items?.length) return null;
+  return (
+    <ul className="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white text-sm">
+      {bill.items.map((item, index) => (
+        <li key={index} className="flex items-start justify-between gap-3 px-3 py-2">
+          <span className="min-w-0 text-slate-800">{itemText(item)}</span>
+          <span className="shrink-0 tabular-nums text-slate-600">
+            {formatMoney(item.line_total)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function Dues() {
   const [invoices, setInvoices] = useState(null);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [overdueOnly, setOverdueOnly] = useState(false);
+  // Bills with their items, loaded when a customer is opened: { id: state }.
+  const [details, setDetails] = useState({});
+  const [open, setOpen] = useState(() => new Set());
+  const [notice, setNotice] = useState("");
+  const shop = useShop();
 
   const load = useCallback(async () => {
     try {
       const response = await api.get("/invoices");
       setInvoices(response.data?.data || []);
+      setDetails({});
       setError("");
     } catch (err) {
       setError(apiError(err, "Unable to load customer dues."));
@@ -104,6 +179,7 @@ export default function Dues() {
           customer.name,
           customer.phone,
           ...customer.invoices.map((item) => item.invoice_number),
+          ...customer.invoices.map((item) => item.service_descriptions),
         ].some((value) =>
           String(value || "").toLowerCase().includes(term),
         )),
@@ -111,18 +187,72 @@ export default function Dues() {
 
   const exportCsv = () =>
     downloadCsv(`customer-dues-${today}.csv`, [
-      ["Customer", "Phone", "Invoice", "Due date", "Days late", "Balance"],
+      ["Customer", "Phone", "Invoice", "For", "Due date", "Days late", "Balance"],
       ...visible.flatMap((customer) =>
         customer.invoices.map((item) => [
           customer.name,
           customer.phone,
           item.invoice_number,
+          billFor(item),
           item.due,
           item.daysLate,
           item.balance,
         ]),
       ),
     ]);
+
+  /** Load a customer's bills with their items, once. */
+  const loadDetails = async (customerId) => {
+    const saved = details[customerId];
+    if (saved?.bills) return saved.bills;
+    setDetails((all) => ({ ...all, [customerId]: { loading: true } }));
+    try {
+      const { data } = await api.get(`/invoices/customer/${customerId}/dues`);
+      const bills = data?.data || [];
+      setDetails((all) => ({ ...all, [customerId]: { bills } }));
+      return bills;
+    } catch (err) {
+      const message = apiError(err, "Unable to load the items on these bills.");
+      setDetails((all) => ({ ...all, [customerId]: { error: message } }));
+      return null;
+    }
+  };
+
+  const toggleItems = (customerId) => {
+    const next = new Set(open);
+    if (next.has(customerId)) {
+      next.delete(customerId);
+    } else {
+      next.add(customerId);
+      loadDetails(customerId);
+    }
+    setOpen(next);
+  };
+
+  // Open WhatsApp first, so the browser doesn't block it after the wait.
+  const sendOnWhatsApp = async (customer) => {
+    const tab = window.open("", "_blank");
+    const bills = await loadDetails(customer.id);
+    if (!bills) {
+      tab?.close();
+      setNotice("Couldn't load the bills to send. Try again.");
+      return;
+    }
+    const text = duesMessage({
+      customerName: customer.name,
+      shopName: shop?.name,
+      bills,
+    });
+    const number = whatsappPhone(customer.phone);
+    const url = `https://wa.me/${number}?text=${encodeURIComponent(text)}`;
+    if (tab) {
+      tab.opener = null;
+      tab.location.href = url;
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+    setNotice(`WhatsApp opened with ${customer.name}'s bills. Check the message and send it.`);
+  };
 
   return (
     <div className="space-y-6">
@@ -181,7 +311,7 @@ export default function Dues() {
           <input
             type="search"
             aria-label="Search dues"
-            placeholder="Search name, phone or invoice"
+            placeholder="Search name, phone, invoice or item"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             className="min-h-11 w-full rounded-lg border border-slate-300 bg-white pl-10 pr-3 text-sm"
@@ -210,86 +340,156 @@ export default function Dues() {
           </EmptyState>
         )}
 
+        {notice && (
+          <p role="status" className="border-b border-slate-100 bg-emerald-50 px-5 py-3 text-sm text-emerald-800">
+            {notice}
+          </p>
+        )}
         <ul className="divide-y divide-slate-100">
-          {visible.map((customer) => (
-            <li key={customer.id} className="p-5">
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <p className="font-semibold text-slate-950">
-                    {customer.name}
-                  </p>
-                  <p
-                    className={`mt-0.5 text-sm ${
+          {visible.map((customer) => {
+            const state = details[customer.id] || {};
+            const showing = open.has(customer.id);
+            const byId = new Map((state.bills || []).map((bill) => [bill.id, bill]));
+            return (
+              <li key={customer.id} className="p-4 sm:p-5">
+                <div className="flex items-start gap-3">
+                  <span
+                    aria-hidden="true"
+                    className={`hidden h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-bold sm:grid ${
                       customer.overdue > 0
-                        ? "font-medium text-rose-700"
-                        : "text-slate-600"
+                        ? "bg-rose-100 text-rose-800"
+                        : "bg-brand-50 text-brand-800"
                     }`}
                   >
-                    {customer.overdue > 0
-                      ? `${formatMoney(customer.overdue)} overdue, up to ${lateText(customer.daysLate)}`
-                      : "Nothing overdue"}
-                  </p>
+                    {customer.name.trim().charAt(0).toUpperCase() || "?"}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-slate-950">
+                          {customer.name}
+                        </p>
+                        <p className="text-sm text-slate-600">
+                          {customer.phone || "No phone number"}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="text-lg font-bold tabular-nums text-slate-950">
+                          {formatMoney(customer.total)}
+                        </p>
+                        <p
+                          className={`text-xs ${
+                            customer.overdue > 0
+                              ? "font-medium text-rose-700"
+                              : "text-slate-500"
+                          }`}
+                        >
+                          {customer.overdue > 0
+                            ? `${formatMoney(customer.overdue)} overdue`
+                            : "Nothing overdue"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <ul className="mt-3 space-y-2">
+                      {customer.invoices.map((item) => {
+                        const bill = byId.get(item.id);
+                        const partial =
+                          Number(item.total_paid) > 0 &&
+                          item.balance < Number(item.total_amount);
+                        return (
+                          <li
+                            key={item.id}
+                            className="rounded-xl border border-slate-200 bg-slate-50/60 p-3"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                              <div className="min-w-0 flex-1">
+                                <p className="flex flex-wrap items-center gap-2 text-sm">
+                                  <span className="font-semibold text-slate-900">
+                                    {item.invoice_number}
+                                  </span>
+                                  <span className="text-slate-500">
+                                    {item.invoice_date
+                                      ? formatDay(toDay(item.invoice_date))
+                                      : ""}
+                                  </span>
+                                  <LateBadge days={item.daysLate} due={item.due} />
+                                </p>
+                                {!showing && (
+                                  <p className="mt-1 line-clamp-2 text-sm text-slate-600">
+                                    {billFor(item)}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="shrink-0 text-right">
+                                <p className="font-semibold tabular-nums text-slate-950">
+                                  {formatMoney(item.balance)}
+                                </p>
+                                {partial && (
+                                  <p className="text-xs text-slate-500">
+                                    of {formatMoney(item.total_amount)}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            {showing && bill && <BillItems bill={bill} />}
+                          </li>
+                        );
+                      })}
+                    </ul>
+
+                    {showing && state.loading && (
+                      <p className="mt-2 text-sm text-slate-500">Loading items...</p>
+                    )}
+                    {showing && state.error && (
+                      <p className="mt-2 text-sm text-rose-700">{state.error}</p>
+                    )}
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <Button onClick={() => openCollect(customer.id)}>
+                        Collect
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        onClick={() => sendOnWhatsApp(customer)}
+                        disabled={!customer.phone}
+                        title={customer.phone ? undefined : "Add a phone number to send on WhatsApp"}
+                      >
+                        <Send size={17} />
+                        Send bills on WhatsApp
+                      </Button>
+                      {customer.phone && (
+                        <a
+                          href={`tel:${customer.phone.replace(/[^\d+]/g, "")}`}
+                          aria-label={`Call ${customer.name}`}
+                          className={buttonClass("secondary")}
+                        >
+                          <Phone size={17} />
+                          Call
+                        </a>
+                      )}
+                      <Link to="/reminders" className={buttonClass("secondary")}>
+                        <MessageCircle size={17} />
+                        Reminders
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => toggleItems(customer.id)}
+                        aria-expanded={showing}
+                        className="ml-auto inline-flex min-h-11 items-center gap-1 px-2 text-sm font-semibold text-brand-700"
+                      >
+                        {showing ? "Hide items" : "Show items"}
+                        <ChevronDown
+                          size={16}
+                          className={`transition-transform ${showing ? "rotate-180" : ""}`}
+                        />
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <p className="shrink-0 text-lg font-bold tabular-nums text-slate-950">
-                  {formatMoney(customer.total)}
-                </p>
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                <Button onClick={() => openCollect(customer.id)}>
-                  Collect
-                </Button>
-                <Link to="/reminders" className={buttonClass("secondary")}>
-                  <MessageCircle size={17} />
-                  Reminders
-                </Link>
-                {customer.phone && (
-                  <a
-                    href={`tel:${customer.phone.replace(/[^\d+]/g, "")}`}
-                    aria-label={`Call ${customer.name}`}
-                    className={buttonClass("secondary")}
-                  >
-                    <Phone size={17} />
-                    Call
-                  </a>
-                )}
-              </div>
-
-              <details className="mt-3 text-sm">
-                <summary className="inline-flex min-h-11 cursor-pointer items-center font-medium text-brand-700">
-                  {customer.invoices.length}{" "}
-                  {customer.invoices.length === 1
-                    ? "unpaid invoice"
-                    : "unpaid invoices"}
-                </summary>
-                <ul className="divide-y divide-slate-100 border-t border-slate-100">
-                  {customer.invoices.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex justify-between gap-4 py-3"
-                    >
-                      <span>
-                        <span className="font-medium">
-                          {item.invoice_number}
-                        </span>
-                        <span className="block text-slate-600">
-                          {item.due
-                            ? `Due ${formatDay(item.due)}`
-                            : "No due date"}
-                          {item.daysLate > 0
-                            ? ` · ${lateText(item.daysLate)}`
-                            : ""}
-                        </span>
-                      </span>
-                      <span className="font-semibold tabular-nums">
-                        {formatMoney(item.balance)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       </Panel>
     </div>
