@@ -158,7 +158,7 @@ export default function Sidebar({ open, onClose }) {
 
   // Only large screens can collapse the menu.
   const textClass = collapsed ? "lg:sr-only" : "";
-  const itemClass = `flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors ${
+  const itemClass = `relative flex min-h-10 items-center gap-3 rounded-lg px-3 text-[13.5px] font-medium transition-colors ${
     collapsed ? "lg:justify-center lg:px-0" : ""
   }`;
   const CollapseIcon = collapsed ? ChevronsRight : ChevronsLeft;
@@ -207,12 +207,12 @@ export default function Sidebar({ open, onClose }) {
 
         <nav
           aria-label="Main"
-          className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-3 [scrollbar-color:var(--color-brand-800)_transparent] [scrollbar-width:thin]"
+          className="min-h-0 flex-1 space-y-6 overflow-y-auto px-3 py-4 [scrollbar-color:var(--color-brand-800)_transparent] [scrollbar-width:thin]"
         >
           {groups.map((group) => (
             <div key={group.label}>
               <p
-                className={`px-3 pb-1 text-xs font-medium text-brand-300 ${textClass}`}
+                className={`px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-brand-300/80 ${textClass}`}
               >
                 {group.label}
               </p>
@@ -225,12 +225,12 @@ export default function Sidebar({ open, onClose }) {
                   className={({ isActive }) =>
                     `${itemClass} ${
                       isActive
-                        ? "bg-white/12 text-white [&>svg]:text-marigold-400"
-                        : "hover:bg-white/8 hover:text-white"
+                        ? "bg-brand-700/60 text-white before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-brand-300"
+                        : "text-brand-100/85 hover:bg-white/6 hover:text-white"
                     }`
                   }
                 >
-                  <Icon size={19} className="shrink-0" aria-hidden="true" />
+                  <Icon size={18} className="shrink-0" aria-hidden="true" />
                   <span className={textClass}>{label}</span>
                 </NavLink>
               ))}
