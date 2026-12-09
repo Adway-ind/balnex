@@ -11,14 +11,29 @@ export function itemText(item) {
 }
 
 /**
- * The WhatsApp message sent with a customer's unpaid invoice PDFs.
- * `attached` lists the invoice numbers whose PDFs go with it.
+ * The WhatsApp message sent with a customer's unpaid invoices. `attached`
+ * lists the invoice numbers whose PDFs go with it; `links` are
+ * [{ number, url }] that open each PDF instead.
  */
-export function duesMessage({ customerName, shopName, total, attached = [] }) {
+export function duesMessage({
+  customerName,
+  shopName,
+  total,
+  attached = [],
+  links = [],
+}) {
   return [
     `Hello ${customerName || "Customer"},`,
     "",
     `This is a reminder${shopName ? ` from ${shopName}` : ""}. Your pending balance is ${formatMoney(total)}.`,
+    // Links open each invoice's PDF, for WhatsApp Web, which can't take files.
+    ...(links.length
+      ? [
+          "",
+          links.length === 1 ? "View your invoice:" : "View your invoices:",
+          ...links.map((link) => `${link.number}: ${link.url}`),
+        ]
+      : []),
     ...(attached.length
       ? [
           "",

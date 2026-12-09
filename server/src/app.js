@@ -64,8 +64,10 @@ const platformAdminSecurityRoutes = require("./routes/platformAdminSecurityRoute
 const stockRoutes = require("./routes/stockRoutes");
 const tallyImportRoutes = require("./routes/tallyImportRoutes");
 const businessRoutes = require("./routes/businessRoutes");
+const shareRoutes = require("./routes/shareRoutes");
 const {
   apiLimiter,
+  shareLinkLimiter,
   businessLoginLimiter,
   googleAuthLimiter,
   businessRegistrationLimiter,
@@ -212,6 +214,8 @@ app.use("/api/chat", chatRoutes);
 app.use("/api/stock", stockRoutes);
 app.use("/api/imports/tally", tallyImportRoutes);
 app.use("/api/businesses", businessRoutes);
+// Public: private invoice links sent to customers. No login.
+app.use("/api/share", shareLinkLimiter, shareRoutes);
 
 // =====================================================
 // PLATFORM ADMIN AUTHENTICATION

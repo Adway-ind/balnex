@@ -40,6 +40,7 @@ const { getInvoiceAddresses } = require("../services/gst/invoiceAddress");
 const { markInvoiced } = require("./quotationRoutes");
 const { MAX_ADDRESS_LENGTH, readAddress } = require("../services/address");
 const { loadBalanceLines } = require("../services/tallyBalanceLines");
+const { createShareLinks, MAX_LINKS } = require("../services/invoiceShareLinks");
 
 const {
   claimRequest,
@@ -216,6 +217,47 @@ router.get("/", async (req, res) => {
 
       message: "Failed to fetch invoices",
     });
+  }
+});
+
+// POST /api/invoices/share-links
+// Private links that open invoice PDFs without logging in, for sending on
+// WhatsApp Web, which can't take files. Body: { invoice_ids: [1, 2] }.
+router.post("/share-links", async (req, res) => {
+  try {
+    const ids = req.body?.invoice_ids;
+    if (
+      !Array.isArray(ids) ||
+      !ids.length ||
+      ids.length > MAX_LINKS ||
+      !ids.every((id) => Number.isSafeInteger(id) && id > 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: `Choose between 1 and ${MAX_LINKS} invoices.`,
+      });
+    }
+
+    const links = await createShareLinks({
+      req,
+      businessId: req.user.businessId,
+      userId: req.user.userId,
+      invoiceIds: ids,
+    });
+    if (!links) {
+      return res.status(404).json({ success: false, message: "Invoice not found" });
+    }
+
+    res.status(201).json({ success: true, data: links });
+  } catch (error) {
+    console.error("Invoice share links error:", error.message);
+    if (error.code === "ER_NO_SUCH_TABLE") {
+      return res.status(503).json({
+        success: false,
+        message: "Invoice links aren't ready yet. Run migration 021.",
+      });
+    }
+    res.status(500).json({ success: false, message: "Failed to create invoice links" });
   }
 });
 

@@ -117,68 +117,100 @@ export async function shareInvoice({
   showPending,
 }) {
   const name = invoiceName(invoice);
-  // Check again, because a payment may have been recorded since.
-  const [file, pending] = await Promise.all([
-    loadPdf(invoice, showPending),
-    showPending ? getPendingBalance(invoice.id) : null,
+  const share = shouldUseShareMenu([
+    new File(["%PDF"], "test.pdf", { type: "application/pdf" }),
   ]);
-  const message = [
-    `Hello ${customerName || "Customer"},`,
-    "",
-    `Please find your invoice ${name}${shopName ? ` from ${shopName}` : ""} attached.`,
-    `Invoice amount: ${formatMoney(invoice.total_amount)}`,
-    `Due date: ${invoice.due_date ? formatDay(invoice.due_date) : "Not set"}`,
-    ...(pending?.other_count
-      ? [
-          "",
-          `Balance on this invoice: ${formatMoney(pending.this_invoice)}`,
-          `Other unpaid invoices (${pending.other_count}): ${formatMoney(pending.other_invoices)}`,
-          `Total pending balance: ${formatMoney(pending.total)}`,
-        ]
-      : []),
-    "",
-    "Thank you for your business.",
-    "Powered by Balnex",
-  ].join("\n");
+  // Open the tab now, while the click still counts, so it isn't blocked.
+  const tab = share ? null : window.open("", "_blank");
 
-  if (shouldUseShareMenu([file])) {
-    try {
-      await navigator.share({
-        files: [file],
-        title: `Invoice ${name}`,
-        text: message,
-      });
-      return `Invoice ${name} shared using your device's share menu.`;
-    } catch (error) {
-      if (error?.name === "AbortError") return "";
-      console.warn("Unable to share the file directly:", error);
+  try {
+    // Check again, because a payment may have been recorded since.
+    const pending = showPending ? await getPendingBalance(invoice.id) : null;
+    // Computers get a link, since WhatsApp Web can't take files.
+    const link = share ? null : await createLinks([invoice.id]).then(
+      (links) => links[0]?.url || null,
+      () => null,
+    );
+    const message = [
+      `Hello ${customerName || "Customer"},`,
+      "",
+      link
+        ? `Here is your invoice ${name}${shopName ? ` from ${shopName}` : ""}:`
+        : `Please find your invoice ${name}${shopName ? ` from ${shopName}` : ""} attached.`,
+      ...(link ? [link, ""] : []),
+      `Invoice amount: ${formatMoney(invoice.total_amount)}`,
+      `Due date: ${invoice.due_date ? formatDay(invoice.due_date) : "Not set"}`,
+      ...(pending?.other_count
+        ? [
+            "",
+            `Balance on this invoice: ${formatMoney(pending.this_invoice)}`,
+            `Other unpaid invoices (${pending.other_count}): ${formatMoney(pending.other_invoices)}`,
+            `Total pending balance: ${formatMoney(pending.total)}`,
+          ]
+        : []),
+      "",
+      "Thank you for your business.",
+      "Powered by Balnex",
+    ].join("\n");
+
+    if (share) {
+      const file = await loadPdf(invoice, showPending);
+      try {
+        await navigator.share({
+          files: [file],
+          title: `Invoice ${name}`,
+          text: message,
+        });
+        return `Invoice ${name} shared using your device's share menu.`;
+      } catch (error) {
+        if (error?.name === "AbortError") return "";
+        console.warn("Unable to share the file directly:", error);
+        saveFile(file);
+      }
+    } else if (!link) {
+      saveFile(await loadPdf(invoice, showPending));
     }
+
+    openWhatsAppWeb(tab, phone, message);
+    return link
+      ? `WhatsApp opened with a link to invoice ${name}. Check the message and send it.`
+      : `Invoice PDF downloaded. WhatsApp opened with the message; attach invoice-${name}.pdf before sending.`;
+  } catch (error) {
+    if (tab && !tab.closed) tab.close();
+    throw error;
   }
-
-  saveFile(file);
-
-  const number = whatsappPhone(phone);
-  window.open(
-    number
-      ? `https://web.whatsapp.com/send?phone=${number}&text=${encodeURIComponent(message)}`
-      : "https://web.whatsapp.com/",
-    "_blank",
-    "noopener,noreferrer",
-  );
-
-  return `Invoice PDF downloaded. WhatsApp opened with the message; attach ${file.name} before sending.`;
 }
 
 // A share sheet or WhatsApp chat gets awkward with many files.
 const MAX_DUE_PDFS = 10;
 
+/** Private links that open invoice PDFs, made by the API. */
+const createLinks = (invoiceIds) =>
+  api
+    .post("/invoices/share-links", { invoice_ids: invoiceIds })
+    .then(({ data }) => data.data || []);
+
+/** Show the chat in the tab opened on click, or a new one. */
+function openWhatsAppWeb(tab, phone, message) {
+  const number = whatsappPhone(phone);
+  const url = number
+    ? `https://web.whatsapp.com/send?phone=${number}&text=${encodeURIComponent(message)}`
+    : "https://web.whatsapp.com/";
+  if (tab && !tab.closed) {
+    tab.opener = null;
+    tab.location.href = url;
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
 
 /**
- * Send a customer what they owe, with their unpaid invoice PDFs attached.
- * Phones share the PDFs and message together, so the user picks WhatsApp.
- * Computers can't attach files to WhatsApp, so the PDFs download and
- * WhatsApp opens with the message. `bills` are the customer's unpaid
- * invoices, oldest first. Return a message to show, or "" if cancelled.
+ * Send a customer what they owe with their unpaid invoices. Phones share
+ * the PDFs and message together, so the user picks WhatsApp. WhatsApp Web
+ * can't take files, so computers send private links that open each PDF;
+ * if links can't be made, the PDFs download to attach by hand. `bills` are
+ * the customer's unpaid invoices, oldest first. Return a message to show,
+ * or "" if cancelled.
  */
 export async function shareDues({ customerName, phone, shopName, bills }) {
   const share = shouldUseShareMenu([
@@ -189,21 +221,47 @@ export async function shareDues({ customerName, phone, shopName, bills }) {
 
   try {
     const sent = bills.slice(0, MAX_DUE_PDFS);
-    const files = await Promise.all(sent.map((bill) => loadPdf(bill, false)));
     const total = bills.reduce(
       (sum, bill) => sum + Number(bill.outstanding_balance || 0),
       0,
     );
+    const more =
+      bills.length > sent.length
+        ? ` The first ${sent.length} of ${bills.length} invoices are included.`
+        : "";
+
+    if (!share) {
+      const links = await createLinks(sent.map((bill) => bill.id)).catch(
+        (error) => {
+          console.warn("Unable to make invoice links:", error);
+          return null;
+        },
+      );
+      if (links?.length) {
+        openWhatsAppWeb(
+          tab,
+          phone,
+          duesMessage({
+            customerName,
+            shopName,
+            total,
+            links: links.map((link) => ({
+              number: link.invoice_number,
+              url: link.url,
+            })),
+          }),
+        );
+        return `WhatsApp Web opened with links to ${links.length === 1 ? "the invoice" : `${links.length} invoices`}. Check the message and send it.${more}`;
+      }
+    }
+
+    const files = await Promise.all(sent.map((bill) => loadPdf(bill, false)));
     const message = duesMessage({
       customerName,
       shopName,
       total,
       attached: sent.map(invoiceName),
     });
-    const more =
-      bills.length > sent.length
-        ? ` The first ${sent.length} of ${bills.length} invoices are attached.`
-        : "";
 
     if (share) {
       try {
@@ -220,16 +278,7 @@ export async function shareDues({ customerName, phone, shopName, bills }) {
     }
 
     files.forEach(saveFile);
-    const number = whatsappPhone(phone);
-    const url = number
-      ? `https://web.whatsapp.com/send?phone=${number}&text=${encodeURIComponent(message)}`
-      : "https://web.whatsapp.com/";
-    if (tab && !tab.closed) {
-      tab.opener = null;
-      tab.location.href = url;
-    } else {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
+    openWhatsAppWeb(tab, phone, message);
     const names = files.map((file) => file.name).join(", ");
     return `WhatsApp opened with the message. ${files.length === 1 ? "The invoice PDF" : `${files.length} invoice PDFs`} downloaded: attach ${names} before sending.${more}`;
   } catch (error) {

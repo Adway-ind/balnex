@@ -155,6 +155,24 @@ const apiLimiter = rateLimit({
   skip: (req) => req.path === "/health" || req.path.startsWith("/webhooks"),
 });
 
+// Public invoice links: enough for a customer, too few to guess codes.
+const shareLinkLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+
+  handler: createRateLimitHandler({
+    limiterKey: "SHARE_LINK_RATE_LIMIT_EXCEEDED",
+    windowMs: 15 * 60 * 1000,
+    severity: "MEDIUM",
+    description: "Too many invoice link openings from one address were blocked.",
+    code: "SHARE_LINK_RATE_LIMIT_EXCEEDED",
+    message: "Too many requests. Please try again later.",
+  }),
+});
+
 // Business login
 const businessLoginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -233,6 +251,7 @@ const platformAdminLoginLimiter = rateLimit({
 
 module.exports = {
   apiLimiter,
+  shareLinkLimiter,
   businessLoginLimiter,
   googleAuthLimiter,
   businessRegistrationLimiter,
