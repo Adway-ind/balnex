@@ -15,6 +15,17 @@ export function whatsappPhone(phone) {
   return digits.length === 10 ? `91${digits}` : digits;
 }
 
+/**
+ * Share files with the device's share menu only on phones and tablets.
+ * Computers (Windows too) also have a share menu, but it hands files to the
+ * installed WhatsApp app, which many shops don't have, so computers use
+ * WhatsApp Web instead.
+ */
+function shouldUseShareMenu(files) {
+  const touch = window.matchMedia?.("(pointer: coarse)").matches;
+  return Boolean(touch && navigator.share && navigator.canShare?.({ files }));
+}
+
 async function loadPdf(invoice, showPending) {
   const { data } = await api.get(`/email/invoice-pdf/${invoice.id}`, {
     params: showPending ? { show_pending: "1" } : undefined,
@@ -130,7 +141,7 @@ export async function shareInvoice({
     "Powered by Balnex",
   ].join("\n");
 
-  if (navigator.share && navigator.canShare?.({ files: [file] })) {
+  if (shouldUseShareMenu([file])) {
     try {
       await navigator.share({
         files: [file],
@@ -161,13 +172,6 @@ export async function shareInvoice({
 // A share sheet or WhatsApp chat gets awkward with many files.
 const MAX_DUE_PDFS = 10;
 
-const canShareFiles = () =>
-  Boolean(
-    navigator.share &&
-      navigator.canShare?.({
-        files: [new File(["%PDF"], "test.pdf", { type: "application/pdf" })],
-      }),
-  );
 
 /**
  * Send a customer what they owe, with their unpaid invoice PDFs attached.
@@ -177,7 +181,9 @@ const canShareFiles = () =>
  * invoices, oldest first. Return a message to show, or "" if cancelled.
  */
 export async function shareDues({ customerName, phone, shopName, bills }) {
-  const share = canShareFiles();
+  const share = shouldUseShareMenu([
+    new File(["%PDF"], "test.pdf", { type: "application/pdf" }),
+  ]);
   // Open the tab now, while the click still counts, so it isn't blocked.
   const tab = share ? null : window.open("", "_blank");
 
@@ -269,7 +275,7 @@ export async function shareQuotation({ quote, shopName }) {
     .filter((line) => line !== null)
     .join("\n");
 
-  if (navigator.share && navigator.canShare?.({ files: [file] })) {
+  if (shouldUseShareMenu([file])) {
     try {
       await navigator.share({
         files: [file],
