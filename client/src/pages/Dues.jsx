@@ -13,11 +13,13 @@ import TallyBalanceLines from "../components/TallyBalanceLines";
 import { duesMessage, itemText } from "../lib/duesMessage";
 import { whatsappPhone } from "../lib/shareInvoice";
 import { useShop } from "../lib/shopBrand";
+import { usePaged } from "../lib/usePaged";
 import {
   Button,
   EmptyState,
   ErrorMessage,
   PageHeader,
+  Pagination,
   Panel,
   buttonClass,
 } from "../components/ui";
@@ -185,6 +187,9 @@ export default function Dues() {
         )),
   );
 
+  // Each card lists its bills, so fewer customers fit on a page.
+  const paged = usePaged(visible, `${term}|${overdueOnly}`, 20);
+
   const exportCsv = () =>
     downloadCsv(`customer-dues-${today}.csv`, [
       ["Customer", "Phone", "Invoice", "For", "Due date", "Days late", "Balance"],
@@ -346,7 +351,7 @@ export default function Dues() {
           </p>
         )}
         <ul className="divide-y divide-slate-100">
-          {visible.map((customer) => {
+          {paged.pageItems.map((customer) => {
             const state = details[customer.id] || {};
             const showing = open.has(customer.id);
             const byId = new Map((state.bills || []).map((bill) => [bill.id, bill]));
@@ -491,6 +496,7 @@ export default function Dues() {
             );
           })}
         </ul>
+        <Pagination paged={paged} label="customers" />
       </Panel>
     </div>
   );
