@@ -1,5 +1,6 @@
 import api from "../services/api";
 import { formatDay, formatMoney } from "./shop";
+import { duesMessage } from "./duesMessage";
 
 export const getPendingBalance = (invoiceId) =>
   api
@@ -155,6 +156,80 @@ export async function shareInvoice({
   );
 
   return `Invoice PDF downloaded. WhatsApp opened with the message; attach ${file.name} before sending.`;
+}
+
+// A share sheet or WhatsApp chat gets awkward with many files.
+const MAX_DUE_PDFS = 10;
+
+const canShareFiles = () =>
+  Boolean(
+    navigator.share &&
+      navigator.canShare?.({
+        files: [new File(["%PDF"], "test.pdf", { type: "application/pdf" })],
+      }),
+  );
+
+/**
+ * Send a customer what they owe, with their unpaid invoice PDFs attached.
+ * Phones share the PDFs and message together, so the user picks WhatsApp.
+ * Computers can't attach files to WhatsApp, so the PDFs download and
+ * WhatsApp opens with the message. `bills` are the customer's unpaid
+ * invoices, oldest first. Return a message to show, or "" if cancelled.
+ */
+export async function shareDues({ customerName, phone, shopName, bills }) {
+  const share = canShareFiles();
+  // Open the tab now, while the click still counts, so it isn't blocked.
+  const tab = share ? null : window.open("", "_blank");
+
+  try {
+    const sent = bills.slice(0, MAX_DUE_PDFS);
+    const files = await Promise.all(sent.map((bill) => loadPdf(bill, false)));
+    const total = bills.reduce(
+      (sum, bill) => sum + Number(bill.outstanding_balance || 0),
+      0,
+    );
+    const message = duesMessage({
+      customerName,
+      shopName,
+      total,
+      attached: sent.map(invoiceName),
+    });
+    const more =
+      bills.length > sent.length
+        ? ` The first ${sent.length} of ${bills.length} invoices are attached.`
+        : "";
+
+    if (share) {
+      try {
+        await navigator.share({
+          files,
+          title: `Pending balance for ${customerName}`,
+          text: message,
+        });
+        return `Shared ${files.length === 1 ? "the invoice PDF" : `${files.length} invoice PDFs`} using your device's share menu.${more}`;
+      } catch (error) {
+        if (error?.name === "AbortError") return "";
+        console.warn("Unable to share the files directly:", error);
+      }
+    }
+
+    files.forEach(saveFile);
+    const number = whatsappPhone(phone);
+    const url = number
+      ? `https://web.whatsapp.com/send?phone=${number}&text=${encodeURIComponent(message)}`
+      : "https://web.whatsapp.com/";
+    if (tab && !tab.closed) {
+      tab.opener = null;
+      tab.location.href = url;
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+    const names = files.map((file) => file.name).join(", ");
+    return `WhatsApp opened with the message. ${files.length === 1 ? "The invoice PDF" : `${files.length} invoice PDFs`} downloaded: attach ${names} before sending.${more}`;
+  } catch (error) {
+    if (tab && !tab.closed) tab.close();
+    throw error;
+  }
 }
 
 // Quotations use the same bill design, titled QUOTATION.

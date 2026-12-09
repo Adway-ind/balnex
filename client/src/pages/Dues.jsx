@@ -11,8 +11,8 @@ import {
 } from "lucide-react";
 import api from "../services/api";
 import TallyBalanceLines from "../components/TallyBalanceLines";
-import { duesMessage, itemText } from "../lib/duesMessage";
-import { whatsappPhone } from "../lib/shareInvoice";
+import { itemText } from "../lib/duesMessage";
+import { shareDues } from "../lib/shareInvoice";
 import { useShop } from "../lib/shopBrand";
 import { usePaged } from "../lib/usePaged";
 import { EmptyState, ErrorMessage, Pagination } from "../components/ui";
@@ -318,31 +318,29 @@ export default function Dues() {
     setOpen(next);
   };
 
-  // Open WhatsApp first, so the browser doesn't block it after the wait.
+  // Send the customer their balance with the invoice PDFs attached.
+  const [sending, setSending] = useState(null);
   const sendOnWhatsApp = async (customer) => {
-    const tab = window.open("", "_blank");
-    const bills = await loadDetails(customer.id);
-    if (!bills) {
-      tab?.close();
-      setNotice("Couldn't load the bills to send. Try again.");
-      return;
+    setSending(customer.id);
+    setNotice("");
+    try {
+      const bills = await loadDetails(customer.id);
+      if (!bills) {
+        setNotice("Couldn't load the bills to send. Try again.");
+        return;
+      }
+      const message = await shareDues({
+        customerName: customer.name,
+        phone: customer.phone,
+        shopName: shop?.name,
+        bills,
+      });
+      if (message) setNotice(message);
+    } catch (err) {
+      setNotice(apiError(err, "Couldn't prepare the invoice PDFs. Try again."));
+    } finally {
+      setSending(null);
     }
-    const text = duesMessage({
-      customerName: customer.name,
-      shopName: shop?.name,
-      bills,
-    });
-    const number = whatsappPhone(customer.phone);
-    const url = `https://wa.me/${number}?text=${encodeURIComponent(text)}`;
-    if (tab) {
-      tab.opener = null;
-      tab.location.href = url;
-    } else {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
-    setNotice(
-      `WhatsApp opened with ${customer.name}'s bills. Check the message and send it.`,
-    );
   };
 
   const loading = !invoices && !error;
@@ -609,7 +607,7 @@ export default function Dues() {
                   <button
                     type="button"
                     onClick={() => sendOnWhatsApp(customer)}
-                    disabled={!customer.phone}
+                    disabled={!customer.phone || sending === customer.id}
                     title={
                       customer.phone
                         ? undefined
@@ -618,7 +616,7 @@ export default function Dues() {
                     className={actionClass()}
                   >
                     <Send size={15} aria-hidden="true" />
-                    Send bills on WhatsApp
+                    {sending === customer.id ? "Preparing PDFs..." : "Send bills on WhatsApp"}
                   </button>
                   {customer.phone && (
                     <a
