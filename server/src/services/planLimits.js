@@ -264,7 +264,8 @@ async function countUsage(db, plan, key, now = new Date()) {
            (SELECT COUNT(*) FROM products
              WHERE business_id = ? AND is_active = 1)
          + (SELECT COUNT(*) FROM services
-             WHERE business_id = ? AND is_active = 1) AS used`,
+             WHERE business_id = ? AND is_active = 1
+               AND deleted_at IS NULL) AS used`,
         [businessId, businessId],
       );
     case "chat_questions":

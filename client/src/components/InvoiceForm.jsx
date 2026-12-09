@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { BadgeCheck, Plus, Search, Trash2, X } from "lucide-react";
+import { BadgeCheck, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
 import { keepDraft } from "../lib/invoiceDraft";
@@ -27,6 +27,7 @@ import {
 } from "../lib/invoice";
 import NewProductForm from "./NewProductForm";
 import NewServiceForm from "./NewServiceForm";
+import ManageServices from "./ManageServices";
 import PendingSave from "./PendingSave";
 import { PlanLimit } from "./PlanUsage";
 import { hasAccess } from "../lib/planUsage";
@@ -463,6 +464,7 @@ function ItemCard({
   onTreatment,
   onRemove,
   onNewService,
+  onManageServices,
   onNewProduct,
   onServiceType,
 }) {
@@ -471,6 +473,12 @@ function ItemCard({
   const usesGst = invoiceType !== "NON_GST_INVOICE";
   const isGst = invoiceType === "GST_TAX_INVOICE";
   const product = products.find((item) => Number(item.id) === line.itemId);
+  const service =
+    line.kind === "SERVICE"
+      ? services.find((item) => Number(item.id) === line.itemId)
+      : null;
+  // Saved without a price: the price is typed for each invoice.
+  const typesPrice = Boolean(service) && service.default_price == null;
   const ready = line.kind === "OTHER" || line.itemId;
 
   // The API never uses a GST rate of 0 for a taxable item.
@@ -533,7 +541,10 @@ function ItemCard({
               </option>
               {services.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.name} – {formatMoney(item.default_price)}
+                  {item.name} –{" "}
+                  {item.default_price == null
+                    ? "price on invoice"
+                    : formatMoney(item.default_price)}
                 </option>
               ))}
             </select>
@@ -541,6 +552,15 @@ function ItemCard({
           <Button type="button" variant="secondary" onClick={onNewService}>
             <Plus size={17} /> New service
           </Button>
+          {services.length > 0 && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={onManageServices}
+            >
+              <Pencil size={16} /> Manage
+            </Button>
+          )}
         </div>
       )}
 
@@ -651,6 +671,7 @@ function ItemCard({
               value={line.price}
               inputMode="decimal"
               maxLength={13}
+              placeholder={typesPrice ? "Enter this job's price" : undefined}
               onChange={(event) => onChange({ price: event.target.value })}
               className={fieldClass}
             />
@@ -808,6 +829,9 @@ export default function InvoiceForm({
   );
   // The item that a new service will be added to.
   const [serviceLine, setServiceLine] = useState(null);
+  // The saved services dialog, and the service being edited from it.
+  const [managing, setManaging] = useState(false);
+  const [editingService, setEditingService] = useState(null);
   // The item that a new product will be added to.
   const [productLine, setProductLine] = useState(null);
   // After the first try, check again with every change. This clears each
@@ -1316,6 +1340,7 @@ export default function InvoiceForm({
                       }))
                     }
                     onNewService={() => setServiceLine(line.key)}
+                    onManageServices={() => setManaging(true)}
                     onNewProduct={() => setProductLine(line.key)}
                     onServiceType={saveServiceType}
                   />
@@ -1458,6 +1483,69 @@ export default function InvoiceForm({
             }));
             applyService(serviceLine, service);
             setServiceLine(null);
+          }}
+        />
+      )}
+
+      {managing && (
+        <ManageServices
+          services={services}
+          onClose={() => setManaging(false)}
+          onEdit={(service) => setEditingService(service)}
+          onDeleted={(service) => {
+            const id = Number(service.id);
+            setOptions((current) => ({
+              ...current,
+              services: current.services.filter(
+                (item) => Number(item.id) !== id,
+              ),
+            }));
+            // A deleted service can't go on a new invoice, so clear it from
+            // this one's items.
+            setForm((current) => ({
+              ...current,
+              lines: current.lines.map((line) =>
+                line.kind === "SERVICE" && line.itemId === id
+                  ? {
+                      ...newLine("SERVICE"),
+                      key: line.key,
+                      quantity: line.quantity,
+                    }
+                  : line,
+              ),
+            }));
+          }}
+        />
+      )}
+
+      {editingService && (
+        <NewServiceForm
+          service={editingService}
+          onClose={() => setEditingService(null)}
+          onSaved={(service) => {
+            const id = Number(service.id);
+            setOptions((current) => ({
+              ...current,
+              services: current.services.map((item) =>
+                Number(item.id) === id ? service : item,
+              ),
+            }));
+            // Items on this invoice show the new name and code. Their price
+            // and GST stay as they are.
+            setForm((current) => ({
+              ...current,
+              lines: current.lines.map((line) =>
+                line.kind === "SERVICE" && line.itemId === id
+                  ? {
+                      ...line,
+                      description: service.name,
+                      hsn: service.hsn_sac_code || "",
+                      supplyType: service.supply_type || "",
+                    }
+                  : line,
+              ),
+            }));
+            setEditingService(null);
           }}
         />
       )}

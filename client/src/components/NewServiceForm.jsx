@@ -22,18 +22,40 @@ function Field({ label, children }) {
   );
 }
 
-/** Save a new service, then add it to the invoice. */
-export default function NewServiceForm({ onClose, onSaved }) {
+/**
+ * Save a new service, then add it to the invoice. With a service, edit that
+ * saved service instead.
+ */
+export default function NewServiceForm({ service, onClose, onSaved }) {
+  const isEdit = Boolean(service);
   const [categories, setCategories] = useState(null);
-  const [form, setForm] = useState({
-    name: "",
-    supplyType: "SERVICE",
-    category: "",
-    price: "",
-    rate: "",
-    code: "",
-    description: "",
-  });
+  const [form, setForm] = useState(() =>
+    service
+      ? {
+          name: service.name || "",
+          supplyType: service.supply_type || "SERVICE",
+          category: service.business_category_id
+            ? String(service.business_category_id)
+            : "",
+          price:
+            service.default_price === null ||
+            service.default_price === undefined
+              ? ""
+              : String(Number(service.default_price)),
+          rate: String(Number(service.default_tax_rate) || 0),
+          code: service.hsn_sac_code || "",
+          description: service.description || "",
+        }
+      : {
+          name: "",
+          supplyType: "SERVICE",
+          category: "",
+          price: "",
+          rate: "",
+          code: "",
+          description: "",
+        },
+  );
   const [newCategory, setNewCategory] = useState("");
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState("");
@@ -90,7 +112,10 @@ export default function NewServiceForm({ onClose, onSaved }) {
     if (busy) return undefined;
     if (!form.name.trim()) return setProblem("Enter a name.");
     if (!form.category) return setProblem("Choose a category.");
-    if (!isAmount(form.price)) return setProblem("Enter a valid price.");
+    // The price is optional: without one, it's typed on each invoice.
+    if (form.price.trim() && !isAmount(form.price)) {
+      return setProblem("Enter a valid price, or leave it empty.");
+    }
     if (!isAmount(form.rate) || Number(form.rate) > 100) {
       return setProblem("Enter a GST rate from 0 to 100.");
     }
@@ -101,16 +126,19 @@ export default function NewServiceForm({ onClose, onSaved }) {
     setBusy("save");
     setProblem("");
     try {
-      const { data } = await api.post("/services", {
+      const body = {
         name: form.name.trim(),
         description: form.description.trim() || null,
         supply_type: form.supplyType,
         service_category: "GENERAL",
         hsn_sac_code: form.code || null,
         business_category_id: Number(form.category),
-        default_price: form.price.trim(),
+        default_price: form.price.trim() || null,
         default_tax_rate: form.rate.trim(),
-      });
+      };
+      const { data } = isEdit
+        ? await api.patch(`/services/${service.id}`, body)
+        : await api.post("/services", body);
       if (!data.data?.id) throw new Error("Invalid reply");
       onSaved(data.data);
     } catch (err) {
@@ -138,13 +166,13 @@ export default function NewServiceForm({ onClose, onSaved }) {
             id="new-service-title"
             className="text-lg font-semibold text-slate-950"
           >
-            New service
+            {isEdit ? "Edit service" : "New service"}
           </h3>
           <button
             type="button"
             onClick={onClose}
             disabled={Boolean(busy)}
-            aria-label="Close new service"
+            aria-label={isEdit ? "Close edit service" : "Close new service"}
             className="grid h-11 w-11 place-items-center rounded-lg text-slate-700 hover:bg-slate-100"
           >
             <X size={20} />
@@ -152,7 +180,7 @@ export default function NewServiceForm({ onClose, onSaved }) {
         </header>
 
         <form onSubmit={save} noValidate className="space-y-4 p-5">
-          <PlanLimit limit="items" />
+          {!isEdit && <PlanLimit limit="items" />}
           <Field label="Name">
             <input
               ref={firstField}
@@ -197,11 +225,12 @@ export default function NewServiceForm({ onClose, onSaved }) {
                 ))}
               </select>
             </Field>
-            <Field label="Price (₹)">
+            <Field label="Price (₹, optional)">
               <input
                 value={form.price}
                 inputMode="decimal"
                 maxLength={13}
+                placeholder="Enter on each invoice"
                 onChange={(event) => update({ price: event.target.value })}
                 className={fieldClass}
               />
@@ -285,7 +314,11 @@ export default function NewServiceForm({ onClose, onSaved }) {
               Cancel
             </Button>
             <Button type="submit" disabled={Boolean(busy)}>
-              {busy === "save" ? "Saving..." : "Save and add"}
+              {busy === "save"
+                ? "Saving..."
+                : isEdit
+                  ? "Save changes"
+                  : "Save and add"}
             </Button>
           </div>
         </form>

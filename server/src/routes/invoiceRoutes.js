@@ -1222,6 +1222,8 @@ WHERE id = ?
 
   AND is_active = 1
 
+  AND deleted_at IS NULL
+
     `,
 
             [serviceId, businessId],

@@ -31,6 +31,7 @@ router.get("/categories", async (req, res) => {
        LEFT JOIN services s
          ON s.business_category_id = c.id
          AND s.business_id = c.business_id
+         AND s.deleted_at IS NULL
        WHERE c.business_id = ?
        GROUP BY
          c.id,
@@ -281,6 +282,7 @@ router.get("/", async (req, res) => {
     const [services] = await pool.execute(
       `${serviceSelect}
        WHERE business_id = ?
+         AND deleted_at IS NULL
        ORDER BY name ASC`,
       [req.user.businessId],
     );
@@ -331,14 +333,18 @@ router.post("/", requireActiveSubscription, async (req, res) => {
       });
     }
 
+    // The price is optional. Without one, it's typed on each invoice line.
+    const hasPrice =
+      default_price !== undefined &&
+      default_price !== null &&
+      default_price !== "";
+
     if (
-      default_price === undefined ||
-      default_price === null ||
-      default_price === "" ||
-      !validDecimal(default_price) ||
-      !Number.isFinite(price) ||
-      price < 0 ||
-      price > 9999999999.99
+      hasPrice &&
+      (!validDecimal(default_price) ||
+        !Number.isFinite(price) ||
+        price < 0 ||
+        price > 9999999999.99)
     ) {
       return res.status(400).json({
         success: false,
@@ -464,7 +470,7 @@ router.post("/", requireActiveSubscription, async (req, res) => {
         supply_type,
         service_category,
         businessCategoryId,
-        price.toFixed(2),
+        hasPrice ? price.toFixed(2) : null,
         taxRate.toFixed(2),
       ],
     );
@@ -540,7 +546,7 @@ router.patch("/:id", requireActiveSubscription, async (req, res) => {
     const [existing] = await pool.execute(
       `SELECT id
        FROM services
-       WHERE id = ? AND business_id = ?`,
+       WHERE id = ? AND business_id = ? AND deleted_at IS NULL`,
       [id, req.user.businessId],
     );
 
@@ -611,14 +617,15 @@ router.patch("/:id", requireActiveSubscription, async (req, res) => {
 
         // DEFAULT PRICE
       } else if (field === "default_price") {
+        // An empty price clears it: it's then typed on each invoice line.
+        const noPrice = value === "" || value === null;
+
         if (
-          value === "" ||
-          value === null ||
-          value === undefined ||
-          !validDecimal(value) ||
-          !Number.isFinite(Number(value)) ||
-          Number(value) < 0 ||
-          Number(value) > 9999999999.99
+          !noPrice &&
+          (!validDecimal(value) ||
+            !Number.isFinite(Number(value)) ||
+            Number(value) < 0 ||
+            Number(value) > 9999999999.99)
         ) {
           return res.status(400).json({
             success: false,
@@ -628,7 +635,7 @@ router.patch("/:id", requireActiveSubscription, async (req, res) => {
         }
 
         updates.push("default_price = ?");
-        values.push(Number(value).toFixed(2));
+        values.push(noPrice ? null : Number(value).toFixed(2));
 
         // DEFAULT TAX RATE
       } else if (field === "default_tax_rate") {
@@ -747,7 +754,7 @@ router.patch("/:id", requireActiveSubscription, async (req, res) => {
         await connection.execute(
           `UPDATE services
            SET ${updates.join(", ")}
-           WHERE id = ? AND business_id = ?`,
+           WHERE id = ? AND business_id = ? AND deleted_at IS NULL`,
           values,
         );
       },
@@ -780,6 +787,48 @@ router.patch("/:id", requireActiveSubscription, async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to update service",
+    });
+  }
+});
+
+// Delete service: a soft delete, so old invoices and quotations that point at
+// it stay as they are. Their lines keep their own name, code, price and GST.
+// It leaves the service list, can't go on new invoices and frees its name.
+router.delete("/:id", requireActiveSubscription, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid service ID",
+      });
+    }
+
+    const [result] = await pool.execute(
+      `UPDATE services
+       SET deleted_at = NOW(), is_active = 0
+       WHERE id = ? AND business_id = ? AND deleted_at IS NULL`,
+      [id, req.user.businessId],
+    );
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Service not found",
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "Service deleted",
+    });
+  } catch (error) {
+    console.error("Delete service error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to delete service",
     });
   }
 });
