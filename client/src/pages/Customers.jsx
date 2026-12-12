@@ -5,6 +5,7 @@ import { useAddFromInvoice } from "../lib/invoiceDraft";
 import { usePaged } from "../lib/usePaged";
 import { Pagination } from "../components/ui";
 import { PlanLimit } from "../components/PlanUsage";
+import PendingBills from "../components/PendingBills";
 
 import {
   Users,
@@ -989,6 +990,13 @@ export default function Customers() {
                     </div>
                   </div>
                 </div>
+
+                {/* What they still owe, bill by bill */}
+                <PendingBills
+                  key={selectedCustomer.id}
+                  customerId={selectedCustomer.id}
+                  outstanding={selectedCustomer.outstanding_balance}
+                />
 
                 {/* Contact information */}
                 <div className="border-t border-slate-100 px-5 py-5">
