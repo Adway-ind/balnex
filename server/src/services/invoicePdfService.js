@@ -628,49 +628,20 @@ function createInvoicePdf(invoice, items = [], pending = null) {
     // What makes up an opening balance from Tally
     // ---------------------------------------------------------------
 
-    const tallyLines = Array.isArray(invoice.tally_lines) ? invoice.tally_lines : [];
-    if (tallyLines.length) {
-      const dueW = 110;
-      const textW = W - dueW - cellPadX * 3;
-      const day = (value) => (value ? value.split("-").reverse().join("-") : "");
-      const before = (line) =>
-        line.kind === "EARLIER"
-          ? `Balance from before ${day(line.bill_date) || "the Day Book"}`
-          : describeLine(line);
+    const allLines = Array.isArray(invoice.tally_lines) ? invoice.tally_lines : [];
+    // What's still owed; paid bills and receipts are summed up after it.
+    const tallyLines = allLines.filter((line) => num(line.amount_due) > 0);
+    const paidBills = allLines.filter(
+      (line) => line.kind !== "RECEIPT" && num(line.amount_due) <= 0,
+    );
+    const receipts = allLines.filter((line) => line.kind === "RECEIPT");
+    const day = (value) => (value ? value.split("-").reverse().join("-") : "");
 
-      y += 13.5;
-      ensure(40);
-      eyebrow("What makes up this balance (from Tally)", LEFT, y, { width: W });
-      y += 12;
-      doc
-        .font(REGULAR)
-        .fontSize(7)
-        .fillColor(C.note)
-        .text(
-          "Latest entries first. Payments are taken to clear the oldest bills first.",
-          LEFT,
-          y,
-          { width: W },
-        );
-      y = doc.y + 6;
-
-      tallyLines.forEach((line, index) => {
-        const title = [before(line), line.kind === "EARLIER" ? "" : day(line.bill_date)]
-          .filter(Boolean)
-          .join(" · ");
-        const itemText = (line.items || [])
-          .map((item) =>
-            [item.name, item.qty && `${item.qty}`, item.rate && `@ ${item.rate}`]
-              .filter(Boolean)
-              .join(" "),
-          )
-          .join(", ");
-        const partial =
-          line.bill_total !== null && num(line.bill_total) - num(line.amount_due) > 0.004;
-        const dueText = partial
-          ? `${money(line.amount_due)} of ${money(line.bill_total)}`
-          : money(line.amount_due);
-
+    // One row: a title, items under it, and an amount on the right.
+    const tallyRows = (rows) => {
+      const amountW = 150;
+      const textW = W - amountW - cellPadX * 3;
+      rows.forEach(({ title, itemText, amount }, index) => {
         const titleH = doc.font(BOLD).fontSize(7.9).heightOfString(title, { width: textW });
         const itemsH = itemText
           ? doc.font(REGULAR).fontSize(7.2).heightOfString(itemText, { width: textW, lineGap: 1 })
@@ -686,10 +657,74 @@ function createInvoicePdf(invoice, items = [], pending = null) {
             .text(itemText, LEFT + cellPadX, y + cellPadY + titleH + 2, { width: textW, lineGap: 1 });
         }
         doc.font(BOLD).fontSize(7.9).fillColor(C.navy)
-          .text(dueText, LEFT + W - dueW - cellPadX, y + cellPadY, { width: dueW, align: "right" });
+          .text(amount, LEFT + W - amountW - cellPadX, y + cellPadY, { width: amountW, align: "right" });
         doc.moveTo(LEFT, y + rowH).lineTo(LEFT + W, y + rowH).lineWidth(0.5).strokeColor(C.line).stroke();
         y += rowH;
       });
+    };
+
+    const sectionHead = (title, note) => {
+      y += 13.5;
+      ensure(40);
+      eyebrow(title, LEFT, y, { width: W });
+      y += 12;
+      doc.font(REGULAR).fontSize(7).fillColor(C.note).text(note, LEFT, y, { width: W });
+      y = doc.y + 6;
+    };
+
+    if (tallyLines.length) {
+      sectionHead(
+        "What makes up this balance (from Tally)",
+        paidBills.length
+          ? `Latest entries first. Payments are taken to clear the oldest bills first, so ${paidBills.length === 1 ? "1 earlier bill is" : `${paidBills.length} earlier bills are`} paid in full.`
+          : "Latest entries first. Payments are taken to clear the oldest bills first.",
+      );
+      tallyRows(
+        tallyLines.map((line) => {
+          const title = [
+            line.kind === "EARLIER"
+              ? `Balance from before ${day(line.bill_date) || "the Day Book"}`
+              : describeLine(line),
+            line.kind === "EARLIER" ? "" : day(line.bill_date),
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          const itemText = (line.items || [])
+            .map((item) =>
+              [item.name, item.qty && `${item.qty}`, item.rate && `@ ${item.rate}`]
+                .filter(Boolean)
+                .join(" "),
+            )
+            .join(", ");
+          const partial =
+            line.bill_total !== null && num(line.bill_total) - num(line.amount_due) > 0.004;
+          return {
+            title,
+            itemText,
+            amount: partial
+              ? `${money(line.amount_due)} due of ${money(line.bill_total)}`
+              : money(line.amount_due),
+          };
+        }),
+      );
+    }
+
+    if (receipts.length) {
+      const LATEST = 10;
+      const received = receipts.reduce((sum, line) => sum + num(line.bill_total), 0);
+      sectionHead(
+        "Payments received (from Tally)",
+        receipts.length > LATEST
+          ? `The latest ${LATEST} of ${receipts.length} payments, ${money(received)} in all.`
+          : `${receipts.length === 1 ? "1 payment" : `${receipts.length} payments`}, ${money(received)} in all.`,
+      );
+      tallyRows(
+        receipts.slice(0, LATEST).map((line) => ({
+          title: [describeLine(line), day(line.bill_date)].filter(Boolean).join(" · "),
+          itemText: "",
+          amount: money(line.bill_total),
+        })),
+      );
     }
 
     // ---------------------------------------------------------------

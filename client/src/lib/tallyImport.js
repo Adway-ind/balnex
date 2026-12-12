@@ -5,7 +5,8 @@
  *   ledgers under Sundry Debtors, or under a group inside it.
  * - Group Summary of Sundry Debtors (Alt+E, XML): what each one owes now.
  * - Day Book (Alt+E, XML, with inventory details): the bills behind each
- *   balance. It's read here, so the large file is never uploaded.
+ *   balance, and the cash receipts and other entries that paid them. It's
+ *   read here, so the large file is never uploaded.
  *
  * Only names, addresses and balances are sent to the API, which checks them
  * again. Nothing here works out amounts beyond reading them.
@@ -216,8 +217,9 @@ const MAX_ITEMS = 50;
 
 /**
  * Read the Day Book: every entry that added to what a ledger owes, with the
- * items on sales bills. Large files are read as text, not as a document,
- * which would need far more memory.
+ * items on sales bills, and every entry that took from it, such as cash
+ * receipts. Large files are read as text, not as a document, which would
+ * need far more memory.
  */
 export async function readDayBook(file) {
   const text = await readText(file);
@@ -229,6 +231,8 @@ export async function readDayBook(file) {
   }
 
   const byLedger = new Map();
+  // What each ledger paid or was credited: receipts, purchases set off.
+  const credits = new Map();
   let from = null;
   let to = null;
   let bills = 0;
@@ -264,10 +268,22 @@ export async function readDayBook(file) {
     ];
     for (const entry of entries) {
       const value = amount(tagText(entry, "AMOUNT"));
-      // A debit is negative: it adds to what this ledger owes.
-      if (value >= 0) continue;
+      if (value === 0) continue;
       const key = tagText(entry, "LEDGERNAME").toLowerCase();
       if (!key) continue;
+      // A credit is positive: it takes from what this ledger owes.
+      if (value > 0) {
+        if (!credits.has(key)) credits.set(key, []);
+        credits.get(key).push({
+          type,
+          number: tagText(voucher, "VOUCHERNUMBER"),
+          date,
+          amount: Math.round(value * 100) / 100,
+          order,
+        });
+        continue;
+      }
+      // A debit is negative: it adds to what this ledger owes.
       if (!byLedger.has(key)) byLedger.set(key, []);
       byLedger.get(key).push({
         kind: isSale ? "BILL" : /^payment/i.test(type) ? "PAID_OUT" : "OTHER",
@@ -281,64 +297,99 @@ export async function readDayBook(file) {
     }
   });
 
-  return { from, to, bills, byLedger };
+  return { from, to, bills, byLedger, credits };
 }
 
-const MAX_LINES = 150;
+// Lines sent for one customer: bills still owed, then paid bills, then
+// receipts. The API allows MAX_OWED + MAX_PAID + MAX_RECEIPTS + 1.
+const MAX_OWED = 150;
+const MAX_PAID = 100;
+const MAX_RECEIPTS = 100;
 const toPaise = (rupees) => Math.round(Number(rupees || 0) * 100);
+const newestFirst = (a, b) =>
+  (b.date || "").localeCompare(a.date || "") || (b.order ?? 0) - (a.order ?? 0);
 
 /**
- * The entries behind what a customer owes. Payments are taken to clear the
- * oldest bills first, so the latest entries are what's still owed. Anything
- * left is from before the Day Book starts: older bills, then the rest.
- * The lines' amounts always add up to the balance.
+ * The entries behind what a customer owes, and what they've paid. Tally
+ * doesn't say which bill a receipt paid, so payments are taken to clear the
+ * oldest bills first: the latest bills are what's still owed, part of one may
+ * be, and older ones are paid. Anything left is from before the Day Book
+ * starts: older bills, then the rest.
+ *
+ * Every bill has `total` and `due`: due 0 is paid, less than total is part
+ * paid. Receipts follow with due 0. The dues always add up to the balance.
  */
 export function explainBalance(customer, dayBook) {
   let left = toPaise(customer.balance);
   if (left <= 0 || !dayBook) return [];
 
-  const lines = [];
+  const owed = [];
+  const paid = [];
   const add = (line, total) => {
     const due = Math.min(total, left);
-    lines.push({ ...line, total: total / 100, due: due / 100 });
     left -= due;
+    if (due > 0) {
+      if (owed.length < MAX_OWED - 1) {
+        owed.push({ ...line, total: total / 100, due: due / 100 });
+        return;
+      }
+      // Too many to list: the rest goes in one line at the end.
+      left += due;
+      return;
+    }
+    if (paid.length < MAX_PAID) {
+      paid.push({ ...line, items: [], total: total / 100, due: 0 });
+    }
   };
 
-  const entries = [...(dayBook.byLedger.get(customer.name.toLowerCase()) || [])]
-    .sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.order - a.order);
+  const key = customer.name.toLowerCase();
+  const entries = [...(dayBook.byLedger.get(key) || [])].sort(newestFirst);
   for (const entry of entries) {
-    if (left <= 0 || lines.length >= MAX_LINES - 1) break;
+    if (owed.length >= MAX_OWED - 1 && paid.length >= MAX_PAID) break;
     const total = toPaise(entry.amount);
-    if (total > 0) {
-      add(
-        {
-          kind: entry.kind,
-          type: entry.type,
-          number: entry.number,
-          date: entry.date,
-          items: entry.items,
-        },
-        total,
-      );
-    }
+    if (total <= 0) continue;
+    add(
+      {
+        kind: entry.kind,
+        type: entry.type,
+        number: entry.number,
+        date: entry.date,
+        items: entry.items,
+      },
+      total,
+    );
   }
 
-  const old = [...(customer.oldBills || [])].sort((a, b) =>
-    (b.date || "").localeCompare(a.date || ""),
-  );
+  const old = [...(customer.oldBills || [])].sort(newestFirst);
   for (const bill of old) {
-    if (left <= 0 || lines.length >= MAX_LINES - 1) break;
-    add({ kind: "OLD_BILL", number: bill.number, date: bill.date, items: [] }, toPaise(bill.amount));
+    if (owed.length >= MAX_OWED - 1 && paid.length >= MAX_PAID) break;
+    const total = toPaise(bill.amount);
+    if (total <= 0) continue;
+    add({ kind: "OLD_BILL", number: bill.number, date: bill.date, items: [] }, total);
   }
 
   if (left > 0) {
-    lines.push(
-      lines.length >= MAX_LINES - 1
+    owed.push(
+      owed.length >= MAX_OWED - 1
         ? // Too many to list: the rest, together.
           { kind: "OTHER", type: "Older entries", items: [], total: null, due: left / 100 }
         : // The rest of the balance from before the Day Book starts.
           { kind: "EARLIER", date: dayBook.from, items: [], total: null, due: left / 100 },
     );
   }
-  return lines;
+
+  const receipts = [...(dayBook.credits?.get(key) || [])]
+    .sort(newestFirst)
+    .slice(0, MAX_RECEIPTS)
+    .map((credit) => ({
+      kind: "RECEIPT",
+      type: credit.type,
+      number: credit.number,
+      date: credit.date,
+      items: [],
+      total: credit.amount,
+      due: 0,
+    }));
+
+  return [...owed, ...paid, ...receipts];
 }

@@ -38,7 +38,10 @@ async function loadBalanceLines(invoiceId, db = pool) {
   }
 }
 
-/** A short title for one line, such as "Bill 2699" or "Paid to customer". */
+/**
+ * A short title for one line, such as "Bill 2699", "Paid to customer" or
+ * "Cash receipt 512".
+ */
 function describeLine(line) {
   const number = line.bill_number ? ` ${line.bill_number}` : "";
   switch (line.kind) {
@@ -50,6 +53,9 @@ function describeLine(line) {
       return `Earlier bill${number}`;
     case "EARLIER":
       return "Balance from before";
+    case "RECEIPT":
+      // Tally's "Receipt" is a cash receipt; other credits keep their name.
+      return `${/^receipt$/i.test(line.voucher_type || "") ? "Cash receipt" : line.voucher_type || "Payment received"}${number}`;
     default:
       return `${line.voucher_type || "Other entry"}${number}`;
   }

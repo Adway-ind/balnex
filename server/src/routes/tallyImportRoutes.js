@@ -73,14 +73,17 @@ const isRealDate = (value) => {
 
 const formatDay = (value) => value.split("-").reverse().join("-");
 
-const LINE_KINDS = new Set(["BILL", "PAID_OUT", "OTHER", "OLD_BILL", "EARLIER"]);
-const MAX_LINES = 150;
+const LINE_KINDS = new Set(["BILL", "PAID_OUT", "OTHER", "OLD_BILL", "EARLIER", "RECEIPT"]);
+// Bills still owed (150), paid bills (100), receipts (100) and one for the rest.
+const MAX_LINES = 351;
 const MAX_ITEMS = 50;
 const paise = (rupees) => Math.round(rupees * 100);
 
 /**
  * Check the Tally entries behind one customer's balance. They're for
- * reference only, but they must add up to the balance exactly.
+ * reference only, but what's due on them must add up to the balance exactly.
+ * A bill with nothing due is paid. A receipt (what the customer paid) has
+ * nothing due, and its total is what was paid.
  */
 function readLines(list, balance, name) {
   if (list === undefined || list === null || balance <= 0) return { lines: [] };
@@ -92,8 +95,11 @@ function readLines(list, balance, name) {
     if (!LINE_KINDS.has(line?.kind)) return bad;
     const due = money(line.due);
     const total = line.total === null || line.total === undefined ? null : money(line.total);
-    if (!due || (line.total != null && total === null)) return bad;
+    if (due === null || (line.total != null && total === null)) return bad;
     if (total !== null && paise(due) > paise(total)) return bad;
+    // Only a bill or entry with a total can be paid; a receipt is all paid.
+    if (due === 0 && !total) return bad;
+    if (line.kind === "RECEIPT" && due !== 0) return bad;
     const date = line.date == null || line.date === "" ? null : line.date;
     if (date !== null && !isRealDate(date)) return bad;
 
@@ -118,11 +124,16 @@ function readLines(list, balance, name) {
       date,
       total,
       due,
-      items: cleanItems,
+      // Items are only kept for what's still owed.
+      items: due > 0 ? cleanItems : [],
     });
   }
 
-  if (lines.length && lines.reduce((sum, line) => sum + paise(line.due), 0) !== paise(balance)) {
+  if (
+    lines.length &&
+    (!lines.some((line) => line.due > 0) ||
+      lines.reduce((sum, line) => sum + paise(line.due), 0) !== paise(balance))
+  ) {
     return bad;
   }
   return { lines };
@@ -522,6 +533,14 @@ router.post(
           String(error.message).includes("tally_balance_lines")
             ? "Bills from the Day Book can't be saved yet. Run migration 020."
             : "Import from Tally isn't ready yet. Run migration 018.",
+        );
+      }
+      // Before migration 022 the table doesn't know receipts.
+      if (error.code === "WARN_DATA_TRUNCATED" || error.code === "ER_WARN_DATA_TRUNCATED") {
+        return sendError(
+          res,
+          503,
+          "Receipts from the Day Book can't be saved yet. Run migration 022.",
         );
       }
       return sendError(res, 500, "Unable to import from Tally. Nothing was saved.");
