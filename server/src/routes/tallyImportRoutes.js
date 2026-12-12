@@ -76,6 +76,8 @@ const formatDay = (value) => value.split("-").reverse().join("-");
 const LINE_KINDS = new Set(["BILL", "PAID_OUT", "OTHER", "OLD_BILL", "EARLIER", "RECEIPT"]);
 // Bills still owed (150), paid bills (100), receipts (100) and one for the rest.
 const MAX_LINES = 351;
+// What a receipt can be shown paying.
+const PAID_KINDS = new Set(["BILL", "PAID_OUT", "OTHER", "OLD_BILL", "EARLIER"]);
 const MAX_ITEMS = 50;
 const paise = (rupees) => Math.round(rupees * 100);
 
@@ -83,7 +85,8 @@ const paise = (rupees) => Math.round(rupees * 100);
  * Check the Tally entries behind one customer's balance. They're for
  * reference only, but what's due on them must add up to the balance exactly.
  * A bill with nothing due is paid. A receipt (what the customer paid) has
- * nothing due, and its total is what was paid.
+ * nothing due, its total is what was paid, and its items are the bills it
+ * paid: [{ kind, type, number, date, amount }].
  */
 function readLines(list, balance, name) {
   if (list === undefined || list === null || balance <= 0) return { lines: [] };
@@ -105,7 +108,21 @@ function readLines(list, balance, name) {
 
     const items = Array.isArray(line.items) ? line.items.slice(0, MAX_ITEMS) : [];
     const cleanItems = [];
-    for (const item of items) {
+    // A receipt's items are the bills it paid.
+    for (const item of line.kind === "RECEIPT" ? items : []) {
+      const kind = PAID_KINDS.has(item?.kind) ? item.kind : null;
+      const itemAmount = money(item?.amount ?? 0);
+      const itemDate = item?.date == null || item.date === "" ? null : item.date;
+      if (!kind || !itemAmount || (itemDate !== null && !isRealDate(itemDate))) continue;
+      cleanItems.push({
+        kind,
+        type: text(item.type, 60) || null,
+        number: text(item.number, 60) || null,
+        date: itemDate,
+        amount: itemAmount,
+      });
+    }
+    for (const item of line.kind === "RECEIPT" ? [] : items) {
       const itemName = text(item?.name, 150);
       const itemAmount = money(item?.amount ?? 0);
       if (!itemName || itemAmount === null) continue;
@@ -124,8 +141,7 @@ function readLines(list, balance, name) {
       date,
       total,
       due,
-      // Items are only kept for what's still owed.
-      items: due > 0 ? cleanItems : [],
+      items: cleanItems,
     });
   }
 

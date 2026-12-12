@@ -305,9 +305,66 @@ export async function readDayBook(file) {
 const MAX_OWED = 150;
 const MAX_PAID = 100;
 const MAX_RECEIPTS = 100;
+// Bills one receipt can be shown paying.
+const MAX_PAID_BILLS = 50;
 const toPaise = (rupees) => Math.round(Number(rupees || 0) * 100);
 const newestFirst = (a, b) =>
   (b.date || "").localeCompare(a.date || "") || (b.order ?? 0) - (a.order ?? 0);
+
+/**
+ * Match receipts to the bills they paid. Tally doesn't link them, so
+ * receipts, oldest first, clear the oldest debt first. `debits` are oldest
+ * first, each with `total` and `due` in paise. Receipts beyond what these
+ * bills were paid went to the balance from before, which is oldest, so the
+ * earliest receipts go there first. If receipts are fewer, the oldest paid
+ * bills were paid before the Day Book starts.
+ * Adds `paid` [{ kind, type, number, date, amount }] to each receipt.
+ */
+function matchReceipts(debits, credits) {
+  const parts = debits
+    .filter((debit) => debit.total - debit.due > 0)
+    .map((debit) => ({ debit, left: debit.total - debit.due }));
+  const paidTotal = parts.reduce((sum, part) => sum + part.left, 0);
+  const received = credits.reduce((sum, credit) => sum + credit.total, 0);
+
+  let before = received - paidTotal;
+  // Paid before the Day Book: no receipt here for them.
+  let skip = -before;
+  for (const part of parts) {
+    if (skip <= 0) break;
+    const used = Math.min(part.left, skip);
+    part.left -= used;
+    skip -= used;
+  }
+
+  let next = 0;
+  for (const credit of credits) {
+    credit.paid = [];
+    let money = credit.total;
+    if (before > 0) {
+      const used = Math.min(money, before);
+      credit.paid.push({ kind: "EARLIER", amount: used });
+      before -= used;
+      money -= used;
+    }
+    while (money > 0 && next < parts.length) {
+      const part = parts[next];
+      const used = Math.min(money, part.left);
+      if (credit.paid.length < MAX_PAID_BILLS) {
+        credit.paid.push({
+          kind: part.debit.kind,
+          type: part.debit.type,
+          number: part.debit.number,
+          date: part.debit.date,
+          amount: used,
+        });
+      }
+      part.left -= used;
+      money -= used;
+      if (part.left <= 0) next += 1;
+    }
+  }
+}
 
 /**
  * The entries behind what a customer owes, and what they've paid. Tally
@@ -317,77 +374,86 @@ const newestFirst = (a, b) =>
  * starts: older bills, then the rest.
  *
  * Every bill has `total` and `due`: due 0 is paid, less than total is part
- * paid. Receipts follow with due 0. The dues always add up to the balance.
+ * paid. Receipts follow with due 0, and list the bills they paid in `items`.
+ * The dues always add up to the balance.
  */
 export function explainBalance(customer, dayBook) {
   let left = toPaise(customer.balance);
   if (left <= 0 || !dayBook) return [];
 
-  const owed = [];
-  const paid = [];
-  const add = (line, total) => {
-    const due = Math.min(total, left);
-    left -= due;
-    if (due > 0) {
-      if (owed.length < MAX_OWED - 1) {
-        owed.push({ ...line, total: total / 100, due: due / 100 });
-        return;
-      }
-      // Too many to list: the rest goes in one line at the end.
-      left += due;
-      return;
-    }
-    if (paid.length < MAX_PAID) {
-      paid.push({ ...line, items: [], total: total / 100, due: 0 });
-    }
-  };
-
   const key = customer.name.toLowerCase();
-  const entries = [...(dayBook.byLedger.get(key) || [])].sort(newestFirst);
-  for (const entry of entries) {
-    if (owed.length >= MAX_OWED - 1 && paid.length >= MAX_PAID) break;
-    const total = toPaise(entry.amount);
-    if (total <= 0) continue;
-    add(
-      {
-        kind: entry.kind,
-        type: entry.type,
-        number: entry.number,
-        date: entry.date,
-        items: entry.items,
-      },
-      total,
-    );
-  }
+  // Newest first: Day Book entries, then bills from before it.
+  const debits = [
+    ...[...(dayBook.byLedger.get(key) || [])].sort(newestFirst).map((entry) => ({
+      kind: entry.kind,
+      type: entry.type,
+      number: entry.number,
+      date: entry.date,
+      items: entry.items,
+      total: toPaise(entry.amount),
+    })),
+    ...[...(customer.oldBills || [])].sort(newestFirst).map((bill) => ({
+      kind: "OLD_BILL",
+      type: null,
+      number: bill.number,
+      date: bill.date,
+      items: [],
+      total: toPaise(bill.amount),
+    })),
+  ].filter((debit) => debit.total > 0);
 
-  const old = [...(customer.oldBills || [])].sort(newestFirst);
-  for (const bill of old) {
-    if (owed.length >= MAX_OWED - 1 && paid.length >= MAX_PAID) break;
-    const total = toPaise(bill.amount);
-    if (total <= 0) continue;
-    add({ kind: "OLD_BILL", number: bill.number, date: bill.date, items: [] }, total);
+  for (const debit of debits) {
+    debit.due = Math.min(debit.total, left);
+    left -= debit.due;
   }
+  // What's left is from before the Day Book, with no bills to show.
+  const earlier = left;
 
-  if (left > 0) {
+  const credits = [...(dayBook.credits?.get(key) || [])]
+    .sort((a, b) => -newestFirst(a, b))
+    .map((credit) => ({ ...credit, total: toPaise(credit.amount) }))
+    .filter((credit) => credit.total > 0);
+  matchReceipts([...debits].reverse(), credits);
+
+  const line = (debit) => ({
+    kind: debit.kind,
+    type: debit.type,
+    number: debit.number,
+    date: debit.date,
+    items: debit.items,
+    total: debit.total / 100,
+    due: debit.due / 100,
+  });
+
+  const owing = debits.filter((debit) => debit.due > 0);
+  const owed = owing.slice(0, MAX_OWED - 1).map(line);
+  // Too many to list: the rest, together, with what's from before.
+  const rest =
+    owing.slice(MAX_OWED - 1).reduce((sum, debit) => sum + debit.due, 0) + earlier;
+  if (rest > 0) {
     owed.push(
-      owed.length >= MAX_OWED - 1
-        ? // Too many to list: the rest, together.
-          { kind: "OTHER", type: "Older entries", items: [], total: null, due: left / 100 }
-        : // The rest of the balance from before the Day Book starts.
-          { kind: "EARLIER", date: dayBook.from, items: [], total: null, due: left / 100 },
+      owing.length > MAX_OWED - 1
+        ? { kind: "OTHER", type: "Older entries", items: [], total: null, due: rest / 100 }
+        : { kind: "EARLIER", date: dayBook.from, items: [], total: null, due: rest / 100 },
     );
   }
 
-  const receipts = [...(dayBook.credits?.get(key) || [])]
-    .sort(newestFirst)
+  const paid = debits
+    .filter((debit) => debit.due === 0)
+    .slice(0, MAX_PAID)
+    .map(line);
+
+  const receipts = credits
+    .reverse()
     .slice(0, MAX_RECEIPTS)
     .map((credit) => ({
       kind: "RECEIPT",
       type: credit.type,
       number: credit.number,
       date: credit.date,
-      items: [],
-      total: credit.amount,
+      // The bills this receipt paid.
+      items: credit.paid.map((bill) => ({ ...bill, amount: bill.amount / 100 })),
+      total: credit.total / 100,
       due: 0,
     }));
 

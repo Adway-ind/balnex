@@ -5,7 +5,8 @@
 -- the receipts they paid with, so the shop can see what's paid, part paid
 -- and due. A paid bill has amount_due 0. A receipt has kind RECEIPT, its
 -- amount in bill_total and amount_due 0, so the dues still add up to the
--- invoice's amount.
+-- invoice's amount. A receipt's items_json lists the bills it paid:
+-- [{"kind", "type", "number", "date", "amount"}].
 --
 -- Adds one value to a list. Nothing else changes, and running it again
 -- changes nothing.
