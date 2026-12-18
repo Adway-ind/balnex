@@ -29,9 +29,17 @@ const requireAuth = (req, res, next) => {
 // Runs a real route with a fake database, history service and provider.
 async function startApp(
   t,
-  { route, history = {}, stubs = {}, env = {}, templateError = null },
+  {
+    route,
+    history = {},
+    stubs = {},
+    env = {},
+    templateError = null,
+    // { uploadError? }: Meta has approved the shop's PDF template.
+    pdf = null,
+  },
 ) {
-  const calls = { started: [], finished: [], refunds: 0 };
+  const calls = { started: [], finished: [], refunds: 0, uploads: [] };
 
   const pool = {
     execute: async (sql) => {
@@ -128,10 +136,33 @@ async function startApp(
       renderTemplate: (values) => values.join(" "),
       requireReadyTemplate: async () => {
         if (templateError) throw templateError;
-        return { name: "payment_reminder", language: "en" };
+        return { kind: "TEXT", name: "payment_reminder", language: "en" };
       },
+      findReadyPdfTemplate: async () =>
+        pdf && { kind: "PDF", name: "payment_reminder_pdf", language: "en" },
     },
     "./emailService": stubs["../services/emailService"] || {},
+  };
+
+  const whatsappSenderStubs = {
+    ...senderStubs,
+    "./whatsappMedia": {
+      uploadMessagePdf: async (details) => {
+        calls.uploads.push(details);
+        if (pdf?.uploadError) throw pdf.uploadError;
+        return "media_1";
+      },
+    },
+    "./invoicePdfService": {
+      createInvoicePdf: async () => Buffer.from("%PDF-test"),
+    },
+    "./invoicePdfData": {
+      loadInvoiceForPdf: async () => ({
+        invoice: { invoice_number: "BLX7-0001" },
+        items: [],
+      }),
+      pdfFileName: () => "invoice-BLX7-0001.pdf",
+    },
   };
 
   const router = proxyquire(`../src/routes/${route}`, {
@@ -154,7 +185,7 @@ async function startApp(
     ),
     "../services/whatsappReminderService": proxyquire(
       "../src/services/whatsappReminderService",
-      senderStubs,
+      whatsappSenderStubs,
     ),
     ...stubs,
   });
@@ -236,6 +267,56 @@ test("a sent WhatsApp reminder is saved and can be tracked", async (t) => {
   assert.deepEqual(calls.finished, [
     { id: 42, status: "SENT", providerMessageId: "wamid.1" },
   ]);
+});
+
+test("an approved PDF template sends the invoice PDF with the reminder", async (t) => {
+  const { url, calls } = await startApp(t, {
+    route: "whatsappRoutes",
+    env: whatsappEnv,
+    pdf: {},
+  });
+  const sent = fakeMeta(t, () => json({ messages: [{ id: "wamid.2" }] }));
+
+  const response = await fetch(`${url}/remind/5`, { method: "POST" });
+  const body = await response.json();
+
+  assert.equal(response.status, 201);
+  assert.equal(body.data.pdf_attached, true);
+  assert.equal(calls.uploads[0].phoneNumberId, "phone_1");
+  assert.equal(calls.uploads[0].fileName, "invoice-BLX7-0001.pdf");
+  assert.equal(sent[0].template.name, "payment_reminder_pdf");
+  assert.deepEqual(sent[0].template.components[0], {
+    type: "header",
+    parameters: [
+      {
+        type: "document",
+        document: { id: "media_1", filename: "invoice-BLX7-0001.pdf" },
+      },
+    ],
+  });
+  assert.equal(sent[0].template.components[1].type, "body");
+});
+
+test("a PDF that can't be uploaded still sends the text reminder", async (t) => {
+  const { url, calls } = await startApp(t, {
+    route: "whatsappRoutes",
+    env: whatsappEnv,
+    pdf: { uploadError: new Error("Upload failed") },
+  });
+  const sent = fakeMeta(t, () => json({ messages: [{ id: "wamid.3" }] }));
+
+  const response = await fetch(`${url}/remind/5`, { method: "POST" });
+  const body = await response.json();
+
+  assert.equal(response.status, 201);
+  assert.equal(body.data.pdf_attached, false);
+  assert.equal(calls.uploads.length, 1);
+  assert.equal(sent[0].template.name, "payment_reminder");
+  assert.deepEqual(
+    sent[0].template.components.map((component) => component.type),
+    ["body"],
+  );
+  assert.equal(calls.refunds, 0);
 });
 
 test("WhatsApp rejections, server errors and timeouts are told apart", async (t) => {

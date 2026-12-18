@@ -65,6 +65,34 @@ test("only the exact approved Utility message can be used", () => {
   );
 });
 
+test("the PDF template needs a document header before the exact body", () => {
+  const header = { type: "HEADER", format: "DOCUMENT" };
+  const body = { type: "BODY", text: template.PDF_TEMPLATE_BODY };
+  const state = (components) =>
+    template.getTemplateState(approved({ components }), "PDF");
+
+  assert.equal(state([header, body]), "APPROVED");
+  assert.equal(state([body]), "CONTENT_MISMATCH");
+  assert.equal(state([{ ...header, format: "IMAGE" }, body]), "CONTENT_MISMATCH");
+  assert.equal(state([body, header]), "CONTENT_MISMATCH");
+  assert.equal(
+    state([header, { type: "BODY", text: template.TEMPLATE_BODY }]),
+    "CONTENT_MISMATCH",
+  );
+
+  // The text template must not accept a PDF header, or the other way round.
+  assert.equal(
+    template.getTemplateState(approved({ components: [header, body] })),
+    "CONTENT_MISMATCH",
+  );
+});
+
+test("the PDF message tells the customer the invoice is attached", () => {
+  const text = template.renderTemplate(["Asha", "INV-1", "₹5.00"], "PDF");
+
+  assert.match(text, /^Hello Asha, .*invoice INV-1\. .*balance is ₹5\.00\. The invoice is attached\./);
+});
+
 test("message details stay in the right order", () => {
   const text = template.renderTemplate(["Asha $&", "INV-1", "₹500.00"]);
 
