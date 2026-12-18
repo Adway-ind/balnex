@@ -254,6 +254,12 @@ test("a sent WhatsApp reminder is saved and can be tracked", async (t) => {
   assert.equal(response.status, 201);
   assert.equal((await response.json()).data.log_id, 42);
   assert.equal(sent[0].biz_opaque_callback_data, "balnex-reminder:42");
+
+  // Each shop sends in its own name, with the invoice's due date.
+  assert.deepEqual(
+    sent[0].template.components[0].parameters.map((p) => p.text),
+    ["Test Customer", "Test Shop", "BLX7-0001", "₹400.00", "15 Nov 2026"],
+  );
   assert.deepEqual(calls.started[0], {
     businessId: 7,
     invoiceId: 5,
@@ -511,4 +517,24 @@ test("a template that isn't ready stops the send and uses no credit", async (t) 
   assert.equal(sent.length, 0);
   assert.equal(calls.started.length, 0);
   assert.equal(calls.refunds, 0);
+});
+
+test("due dates read the same whichever way MySQL returns them", () => {
+  const { formatDueDate } = proxyquire(
+    "../src/services/whatsappReminderService",
+    {
+      "../config/db": {},
+      "../middleware/platformFeatureDispatch": async () => async () => {},
+      "./reminderHistoryService": {},
+      "./whatsappTemplateService": {},
+      "./whatsappMedia": {},
+      "./invoicePdfService": {},
+      "./invoicePdfData": {},
+    },
+  );
+
+  assert.equal(formatDueDate("2027-01-15"), "15 Jan 2027");
+  assert.equal(formatDueDate(new Date(2027, 0, 5)), "5 Jan 2027");
+  assert.equal(formatDueDate(null), null);
+  assert.equal(formatDueDate("not a date"), null);
 });

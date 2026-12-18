@@ -3,22 +3,29 @@ const { decryptAccessToken } = require("./whatsappCredentials");
 const { graphRequest, graphList, whatsappError } = require("./metaGraph");
 const { uploadTemplateSample } = require("./whatsappMedia");
 
-// The variables must stay in this order: customer, invoice, balance. If this
-// text changes, also change WHATSAPP_TEMPLATE_NAME, because Balnex only uses a
-// template whose text matches exactly.
+// Each shop sends from its own number, so the message names the shop.
+// The variables must stay in this order: customer, shop, invoice, balance,
+// due date. If this text changes, also change WHATSAPP_TEMPLATE_NAME, because
+// Balnex only uses a template whose text matches exactly.
 const TEMPLATE_BODY =
-  "Hello {{1}}, this is a payment reminder for invoice {{2}}. " +
-  "Your balance is {{3}}. If you have already paid, please contact us. " +
-  "Thank you.";
-const TEMPLATE_EXAMPLE = ["Asha", "INV-1001", "₹500.00"];
+  "Hello {{1}}, this is a payment reminder from {{2}} for invoice {{3}}. " +
+  "The balance due is {{4}}, due on {{5}}. If you have already paid, " +
+  "please ignore this message or contact us. Thank you.";
+const TEMPLATE_EXAMPLE = [
+  "Asha",
+  "Sri Lakshmi Textiles",
+  "INV-1001",
+  "₹500.00",
+  "15 Jan 2027",
+];
 
 // The same reminder with the invoice PDF attached as a document header. Same
 // variables, same order. If this text changes, also change the PDF template's
 // name, for the same reason as above.
 const PDF_TEMPLATE_BODY =
-  "Hello {{1}}, this is a payment reminder for invoice {{2}}. " +
-  "Your balance is {{3}}. The invoice is attached. If you have already " +
-  "paid, please contact us. Thank you.";
+  "Hello {{1}}, this is a payment reminder from {{2}} for invoice {{3}}. " +
+  "The balance due is {{4}}, due on {{5}}. The invoice is attached. If you " +
+  "have already paid, please ignore this message or contact us. Thank you.";
 
 const BODIES = { TEXT: TEMPLATE_BODY, PDF: PDF_TEMPLATE_BODY };
 const KINDS = Object.keys(BODIES);

@@ -212,8 +212,10 @@ router.get("/connection", async (req, res) => {
     const preview = (body) =>
       body
         .replace("{{1}}", "[customer]")
-        .replace("{{2}}", "[invoice number]")
-        .replace("{{3}}", "[balance]");
+        .replace("{{2}}", "[your business name]")
+        .replace("{{3}}", "[invoice number]")
+        .replace("{{4}}", "[balance]")
+        .replace("{{5}}", "[due date]");
     const status = (row) =>
       row && {
         status: row.template_status,

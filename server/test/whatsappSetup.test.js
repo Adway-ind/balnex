@@ -88,15 +88,30 @@ test("the PDF template needs a document header before the exact body", () => {
 });
 
 test("the PDF message tells the customer the invoice is attached", () => {
-  const text = template.renderTemplate(["Asha", "INV-1", "₹5.00"], "PDF");
+  const text = template.renderTemplate(
+    ["Asha", "Sri Lakshmi Textiles", "INV-1", "₹5.00", "15 Jan 2027"],
+    "PDF",
+  );
 
-  assert.match(text, /^Hello Asha, .*invoice INV-1\. .*balance is ₹5\.00\. The invoice is attached\./);
+  assert.match(
+    text,
+    /^Hello Asha, .* from Sri Lakshmi Textiles for invoice INV-1\. The balance due is ₹5\.00, due on 15 Jan 2027\. The invoice is attached\./,
+  );
 });
 
 test("message details stay in the right order", () => {
-  const text = template.renderTemplate(["Asha $&", "INV-1", "₹500.00"]);
+  const text = template.renderTemplate([
+    "Asha $&",
+    "Shop $1",
+    "INV-1",
+    "₹500.00",
+    "15 Jan 2027",
+  ]);
 
-  assert.match(text, /^Hello Asha \$&, .*invoice INV-1\. .*balance is ₹500\.00\./);
+  assert.match(
+    text,
+    /^Hello Asha \$&, .* from Shop \$1 for invoice INV-1\. The balance due is ₹500\.00, due on 15 Jan 2027\. /,
+  );
   assert.equal(template.cleanText("  Asha\n\t  Textiles "), "Asha Textiles");
 });
 

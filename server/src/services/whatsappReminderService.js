@@ -22,6 +22,21 @@ const TRIAL_WHATSAPP_LIMIT = 2;
 
 const reply = (status, body) => ({ status, body });
 
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+
+// "15 Jan 2027". MySQL dates arrive as local midnight, or as "2027-01-15".
+function formatDueDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? ""));
+  const [year, month, day] =
+    value instanceof Date && !Number.isNaN(value.getTime())
+      ? [value.getFullYear(), value.getMonth() + 1, value.getDate()]
+      : match
+        ? match.slice(1).map(Number)
+        : [];
+
+  return year ? `${day} ${MONTHS[month - 1]} ${year}` : null;
+}
+
 /**
  * Make the invoice's PDF and upload it to Meta for this message. Returns the
  * header parameter for the template.
@@ -94,8 +109,11 @@ async function sendWhatsAppReminder({
        c.name AS customer_name,
        c.phone AS customer_phone,
        c.whatsapp_consent,
+       b.name AS business_name,
+       COALESCE(i.due_date, i.invoice_date) AS due_date,
        COALESCE(p.total_paid, 0) AS total_paid
      FROM invoices i
+     JOIN businesses b ON b.id = i.business_id
      JOIN customers c
        ON c.id = i.customer_id
       AND c.business_id = i.business_id
@@ -268,6 +286,30 @@ async function sendWhatsAppReminder({
       });
     }
 
+    // The order must match the template text, which has been checked.
+    // {{1}} customer name
+    // {{2}} shop name, since each shop sends from its own number
+    // {{3}} invoice number
+    // {{4}} outstanding balance
+    // {{5}} due date (the invoice date if it has none)
+    const values = [
+      cleanText(invoice.customer_name),
+      cleanText(invoice.business_name),
+      cleanText(invoice.invoice_number),
+      `₹${outstanding.toFixed(2)}`,
+      formatDueDate(invoice.due_date),
+    ];
+
+    // Meta rejects a template with an empty value.
+    if (values.some((value) => !value)) {
+      return reply(400, {
+        success: false,
+        code: "REMINDER_DETAILS_MISSING",
+        message:
+          "This reminder needs your business name, the customer's name, the invoice number and a due date.",
+      });
+    }
+
     // Check this before using a trial credit. Nothing is sent unless Meta has
     // approved this shop's template. The one with the invoice PDF is used
     // once it's approved; until then the reminder goes out as text.
@@ -308,16 +350,6 @@ async function sendWhatsAppReminder({
           "WhatsApp reminders are unavailable on your current plan. Upgrade your plan to continue.",
       });
     }
-
-    // The order must match the template text, which has been checked.
-    // {{1}} customer name
-    // {{2}} invoice number
-    // {{3}} outstanding balance
-    const values = [
-      cleanText(invoice.customer_name),
-      cleanText(invoice.invoice_number),
-      `₹${outstanding.toFixed(2)}`,
-    ];
 
     // A PDF that can't be made or uploaded must not stop the reminder.
     let documentParameter = null;
@@ -525,4 +557,4 @@ async function sendWhatsAppReminder({
   }
 }
 
-module.exports = { sendWhatsAppReminder };
+module.exports = { sendWhatsAppReminder, formatDueDate };
