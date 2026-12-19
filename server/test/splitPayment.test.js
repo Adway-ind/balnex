@@ -12,7 +12,7 @@ const KEY = "split-key-0123456789";
  * A fake database with one customer (ID 3) and their invoices, given as
  * [id, invoice date, total, already paid, status].
  */
-function createDatabase(invoices, { failAt } = {}) {
+function createDatabase(invoices, { failAt, advances = true } = {}) {
   const db = {
     invoices: invoices.map(([id, date, total, paid, status = "UNPAID"]) => ({
       id,
@@ -23,12 +23,46 @@ function createDatabase(invoices, { failAt } = {}) {
       paid,
     })),
     payments: [],
+    // [type, rupees, payment ID]
+    advances: [],
   };
   let backup = null;
 
   const run = async (sql, params) => {
     if (failAt && sql.includes(failAt)) throw new Error("Database problem");
 
+    if (sql.includes("customer_advances")) {
+      if (!advances) {
+        throw Object.assign(new Error("No table"), { code: "ER_NO_SUCH_TABLE" });
+      }
+      if (sql.includes("INSERT INTO")) {
+        db.advances.push([params[2], params[3], params[5]]);
+        return [{ insertId: db.advances.length }];
+      }
+      return [
+        [{ balance: db.advances.reduce((sum, [, amount]) => sum + amount, 0) }],
+      ];
+    }
+    if (sql.includes("AS owed")) {
+      const owed = db.invoices
+        .filter((row) => row.id !== params[2] && row.status !== "CANCELLED")
+        .reduce((sum, row) => sum + row.total_amount - row.paid, 0);
+      return [[{ owed }]];
+    }
+    if (sql.includes("FROM invoices") && sql.includes("WHERE id = ?")) {
+      const row = db.invoices.find((item) => item.id === params[0]);
+      return [row ? [{ ...row, customer_id: 3 }] : []];
+    }
+    if (sql.includes("AND idempotency_key = ?")) {
+      return [db.payments.filter((row) => row.key === params[1])];
+    }
+    if (sql.includes("SUM(amount)") && !Array.isArray(params[0])) {
+      const row = db.invoices.find((item) => item.id === params[0]);
+      const added = db.payments
+        .filter((p) => p.invoice_id === row.id)
+        .reduce((sum, p) => sum + p.amount, 0);
+      return [[{ total_paid: row.paid + added }]];
+    }
     if (sql.includes("FROM customers")) {
       return [params[0] === 3 ? [{ id: 3, name: "Anu" }] : []];
     }
@@ -106,6 +140,11 @@ async function start(t, invoices, options) {
   };
   const router = proxyquire("../src/routes/paymentRoutes", {
     "../config/db": pool,
+    // A fresh copy, because it remembers that the table exists.
+    "../services/customerAdvances": proxyquire.noPreserveCache()(
+      "../src/services/customerAdvances",
+      {},
+    ),
     "../middleware/authMiddleware": { requireAuth: pass },
   });
 
@@ -133,7 +172,24 @@ async function start(t, invoices, options) {
     return { status: response.status, body: await response.json() };
   };
 
-  return { db, send };
+  // Pay one invoice, instead of several.
+  const pay = async (invoiceId, body, key = KEY) => {
+    const response = await fetch(
+      `http://127.0.0.1:${server.address().port}/invoices/${invoiceId}/payments`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "Idempotency-Key": key },
+        body: JSON.stringify({
+          payment_method: "CASH",
+          payment_date: "2026-12-05",
+          ...body,
+        }),
+      },
+    );
+    return { status: response.status, body: await response.json() };
+  };
+
+  return { db, send, pay };
 }
 
 // Rs. 1,800 and Rs. 1,200 on old bills, and a new Rs. 300 bill.
@@ -232,4 +288,72 @@ test("bad requests are refused", async (t) => {
   assert.equal((await send({ amount: "10", customer_id: 9 })).status, 404);
   assert.equal((await send({ amount: "10" }, "short")).status, 400);
   assert.equal((await send({ amount: "10" }, `${KEY}:1`)).status, 400);
+});
+
+test("extra money on one bill is kept as an advance", async (t) => {
+  const { db, pay } = await start(t, [[1, "2026-12-01", 300, 0]]);
+  const { status, body } = await pay(1, { amount: "500", keep_advance: true });
+
+  assert.equal(status, 201);
+  assert.equal(body.data.amount, 300);
+  assert.equal(body.data.amount_received, 500);
+  assert.equal(body.data.advance_kept, 200);
+  assert.equal(body.data.customer_advance, 200);
+  assert.equal(body.data.invoice_status, "PAID");
+  assert.deepEqual(db.advances, [["RECEIVED", 200, 1]]);
+  // The bill is never paid more than its total.
+  assert.equal(db.payments[0].amount, 300);
+
+  const again = await pay(1, { amount: "500", keep_advance: true });
+  assert.equal(again.status, 200);
+  assert.deepEqual(again.body, body);
+  assert.equal(db.advances.length, 1);
+});
+
+test("extra money is refused unless the shop agrees to keep it", async (t) => {
+  const { db, pay } = await start(t, [[1, "2026-12-01", 300, 0]]);
+  const { status, body } = await pay(1, { amount: "300.01" });
+
+  assert.equal(status, 400);
+  assert.equal(body.code, "PAYMENT_ABOVE_BALANCE");
+  assert.equal(db.payments.length, 0);
+  assert.equal(db.advances.length, 0);
+});
+
+test("other unpaid bills come before an advance", async (t) => {
+  const { db, pay } = await start(t, ANU);
+  const { status, body } = await pay(42, { amount: "500", keep_advance: true });
+
+  assert.equal(status, 400);
+  assert.equal(body.code, "OTHER_BILLS_UNPAID");
+  assert.match(body.message, /3000\.00/);
+  assert.equal(db.payments.length, 0);
+});
+
+test("paying every bill keeps only what's left over", async (t) => {
+  const { db, send } = await start(t, ANU);
+  const { status, body } = await send({ amount: "3500.50", keep_advance: true });
+
+  assert.equal(status, 201);
+  assert.equal(body.data.customer_outstanding, 0);
+  assert.equal(body.data.advance_kept, 200.5);
+  assert.deepEqual(db.advances, [["RECEIVED", 200.5, 3]]);
+  assert.equal(
+    db.payments.reduce((sum, p) => sum + p.amount, 0),
+    3300,
+  );
+});
+
+test("without the advances table, extra money is refused clearly", async (t) => {
+  const { db, pay } = await start(t, [[1, "2026-12-01", 300, 0]], {
+    advances: false,
+  });
+  const extra = await pay(1, { amount: "500", keep_advance: true });
+
+  assert.equal(extra.status, 400);
+  assert.equal(extra.body.code, "ADVANCES_NOT_READY");
+  assert.equal(db.payments.length, 0);
+
+  const exact = await pay(1, { amount: "300" });
+  assert.equal(exact.status, 201);
 });

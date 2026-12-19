@@ -262,6 +262,10 @@ async function startApi(t) {
   const execute = async (sql, params) => {
     if (/^\s*(INSERT|UPDATE|DELETE)/.test(sql)) db.writes += 1;
 
+    // Migration 024 hasn't run here: bills must still work.
+    if (sql.includes("customer_advances")) {
+      throw Object.assign(new Error("No table"), { code: "ER_NO_SUCH_TABLE" });
+    }
     if (sql.includes("INSERT IGNORE INTO business_settings")) return [{}];
     if (
       sql.includes("JOIN businesses b") ||

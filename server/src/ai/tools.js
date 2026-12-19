@@ -1,6 +1,7 @@
 const { tool } = require("@langchain/core/tools");
 const { z } = require("zod");
 const promisePool = require("../config/db");
+const { moneyReceived } = require("../services/customerAdvances");
 
 function createBalnexTools(businessId) {
   if (!businessId) {
@@ -99,22 +100,25 @@ WHERE i.business_id = ?
 
   const paymentSummaryTool = tool(
     async () => {
+      const money = await moneyReceived(promisePool);
       const [rows] = await promisePool.execute(
         `
         SELECT
           COUNT(*) AS payment_count,
-          COALESCE(SUM(p.amount), 0) AS total_collections,
+          COALESCE(SUM(${money.amount}), 0) AS total_collections,
           COALESCE(SUM(
             CASE
               WHEN YEAR(p.payment_date) = YEAR(CURDATE())
                AND MONTH(p.payment_date) = MONTH(CURDATE())
-              THEN p.amount
+              THEN ${money.amount}
               ELSE 0
             END
           ), 0) AS current_month_collections
         FROM payments p
         INNER JOIN invoices i ON i.id = p.invoice_id
+        ${money.join}
         WHERE i.business_id = ?
+          AND ${money.where}
         `,
         [businessId],
       );

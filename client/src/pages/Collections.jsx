@@ -52,7 +52,7 @@ export default function Collections() {
       const [summaryResponse, listResponse] = await Promise.all([
         api.get("/payments/summary", { params: range }),
         api.get("/payments", {
-          params: { ...range, page, limit: PAGE_SIZE },
+          params: { ...range, received: 1, page, limit: PAGE_SIZE },
         }),
       ]);
 
@@ -98,21 +98,27 @@ export default function Collections() {
 
       for (let current = 1; current <= totalPages; current += 1) {
         const response = await api.get("/payments", {
-          params: { ...range, page: current, limit: EXPORT_PAGE_SIZE },
+          params: {
+            ...range,
+            received: 1,
+            page: current,
+            limit: EXPORT_PAGE_SIZE,
+          },
         });
         rows.push(...response.data.data);
         totalPages = response.data.pagination.totalPages;
       }
 
       downloadCsv(`collections-${range.from}-to-${range.to}.csv`, [
-        ["Date", "Customer", "Phone", "Invoice", "Method", "Amount", "Notes"],
+        ["Date", "Customer", "Phone", "Invoice", "Method", "Amount", "Kept as advance", "Notes"],
         ...rows.map((item) => [
           item.payment_date,
           item.customer_name || "",
           item.customer_phone || "",
           item.invoice_number,
           methodLabel(item.payment_method),
-          Number(item.amount),
+          Number(item.received),
+          Number(item.advance_kept),
           item.notes || "",
         ]),
       ]);
@@ -253,8 +259,13 @@ export default function Collections() {
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="font-semibold tabular-nums text-slate-950">
-                      {formatMoney(item.amount)}
+                      {formatMoney(item.received)}
                     </p>
+                    {Number(item.advance_kept) > 0 && (
+                      <p className="mt-0.5 text-sm text-violet-700">
+                        {formatMoney(item.advance_kept)} kept as advance
+                      </p>
+                    )}
                     <p className="mt-0.5 text-sm text-slate-600">
                       {methodLabel(item.payment_method)}
                     </p>

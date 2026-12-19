@@ -97,6 +97,7 @@ export const METHOD_LABELS = {
   UPI: "UPI",
   BANK_TRANSFER: "Bank transfer",
   CARD: "Card",
+  ADVANCE: "Advance",
   OTHER: "Other",
 };
 

@@ -41,6 +41,14 @@ const { markInvoiced } = require("./quotationRoutes");
 const { MAX_ADDRESS_LENGTH, readAddress } = require("../services/address");
 const { loadBalanceLines } = require("../services/tallyBalanceLines");
 const { createShareLinks, MAX_LINKS } = require("../services/invoiceShareLinks");
+const {
+  getAdvance,
+  applyAdvance,
+  returnAdvance,
+  toPaise,
+  fromPaise,
+} = require("../services/customerAdvances");
+const { getIndiaDay } = require("../utils/indiaTime");
 
 const {
   claimRequest,
@@ -264,6 +272,32 @@ router.post("/share-links", async (req, res) => {
 // GET /api/invoices/customer/:customerId/dues
 // One customer's unpaid bills, oldest first, with what was billed on each,
 // so the shop can tell the customer exactly what they owe for.
+router.get("/customer/:customerId/advance", async (req, res) => {
+  const customerId = Number(req.params.customerId);
+
+  if (!Number.isSafeInteger(customerId) || customerId <= 0) {
+    return res
+      .status(400)
+      .json({ success: false, message: "Invalid customer ID" });
+  }
+
+  try {
+    const paise = await getAdvance(pool, {
+      businessId: req.user.businessId,
+      customerId,
+    });
+
+    return res.json({ success: true, data: { advance: fromPaise(paise) } });
+  } catch (error) {
+    console.error("Customer advance error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load this customer's advance.",
+    });
+  }
+});
+
 router.get("/customer/:customerId/dues", async (req, res) => {
   try {
     const customerId = Number(req.params.customerId);
@@ -411,6 +445,8 @@ router.get("/:id", async (req, res) => {
 
         COALESCE(p.total_paid, 0) AS total_paid,
 
+        COALESCE(p.advance_paid, 0) AS advance_paid,
+
         CASE
 
           WHEN i.status = 'CANCELLED' THEN 0
@@ -451,7 +487,11 @@ router.get("/:id", async (req, res) => {
 
       LEFT JOIN (
 
-        SELECT invoice_id, SUM(amount) AS total_paid
+        SELECT invoice_id, SUM(amount) AS total_paid,
+
+          SUM(CASE WHEN payment_method = 'ADVANCE' THEN amount ELSE 0 END)
+
+            AS advance_paid
 
         FROM payments
 
@@ -579,6 +619,7 @@ router.post("/", protectRequest("CREATE_INVOICE"), requireActiveSubscription, as
       delivery_address: deliveryAddressInput = null,
       expected_total: expectedTotal = null,
       quotation_id: quotationInput = null,
+      use_advance: useAdvance = true,
     } = req.body || {};
 
     // Set when the bill is made from a quotation.
@@ -1943,6 +1984,22 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       }
     }
 
+    // Take off what the customer already paid ahead, unless the shop said no.
+
+    const invoicePaise = toPaise(invoiceTotal);
+
+    const advancePaise =
+      useAdvance === false
+        ? 0
+        : await applyAdvance(connection, {
+            businessId,
+            customerId,
+            invoiceId,
+            totalPaise: invoicePaise,
+            day: getIndiaDay(),
+            userId: req.user.userId,
+          });
+
     const reply = {
       success: true,
 
@@ -1993,11 +2050,18 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 
         due_date: effectiveDueDate,
 
-        total_paid: "0.00",
+        total_paid: fromPaise(advancePaise).toFixed(2),
 
-        outstanding_balance: invoiceTotal.toFixed(2),
+        outstanding_balance: fromPaise(invoicePaise - advancePaise).toFixed(2),
 
-        payment_status: "UNPAID",
+        payment_status:
+          advancePaise <= 0
+            ? "UNPAID"
+            : advancePaise >= invoicePaise
+              ? "PAID"
+              : "PARTIAL",
+
+        advance_used: fromPaise(advancePaise),
       },
     };
 
@@ -2118,7 +2182,7 @@ router.post("/:id/cancel", async (req, res) => {
     transactionStarted = true;
 
     const [invoiceRows] = await connection.execute(
-      `SELECT id, invoice_number, status
+      `SELECT id, customer_id, invoice_number, status
 
          FROM invoices
 
@@ -2160,17 +2224,28 @@ router.post("/:id/cancel", async (req, res) => {
     // Do not rely only on the status enum: payment rows are the source of truth.
 
     const [[paymentSummary]] = await connection.execute(
-      `SELECT COUNT(*) AS payment_count, COALESCE(SUM(amount), 0) AS total_paid
+      `SELECT COUNT(*) AS payment_count, COALESCE(SUM(amount), 0) AS total_paid,
+
+              COALESCE(SUM(payment_method = 'ADVANCE'), 0) AS advance_count
 
          FROM payments WHERE invoice_id = ?`,
 
       [invoiceId],
     );
 
+    // An advance taken off this bill goes back to the customer, so it doesn't
+    // stop the bill being cancelled. Money paid on the bill does.
+
+    const paymentCount = Number(paymentSummary.payment_count);
+
+    const onlyAdvance =
+      paymentCount > 0 && Number(paymentSummary.advance_count) === paymentCount;
+
     if (
-      Number(paymentSummary.payment_count) > 0 ||
-      Number(paymentSummary.total_paid) > 0 ||
-      invoice.status !== "UNPAID"
+      !onlyAdvance &&
+      (paymentCount > 0 ||
+        Number(paymentSummary.total_paid) > 0 ||
+        invoice.status !== "UNPAID")
     ) {
       await connection.rollback();
 
@@ -2351,10 +2426,22 @@ router.post("/:id/cancel", async (req, res) => {
       restoredUnits += quantity;
     }
 
+    const advancePaise = onlyAdvance ? toPaise(paymentSummary.total_paid) : 0;
+
+    if (advancePaise > 0) {
+      await returnAdvance(connection, {
+        businessId,
+        customerId: invoice.customer_id,
+        invoiceId,
+        paise: advancePaise,
+        userId,
+      });
+    }
+
     await connection.execute(
       `UPDATE invoices SET status = 'CANCELLED'
 
-        WHERE id = ? AND business_id = ? AND status = 'UNPAID'`,
+        WHERE id = ? AND business_id = ? AND status <> 'CANCELLED'`,
 
       [invoiceId, businessId],
     );
@@ -2374,6 +2461,8 @@ router.post("/:id/cancel", async (req, res) => {
         invoice_number: invoice.invoice_number,
 
         status: "CANCELLED",
+
+        advance_returned: fromPaise(advancePaise),
 
         stock_lines_restored: restoredLines,
 

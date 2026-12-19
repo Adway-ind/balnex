@@ -367,7 +367,7 @@ export default function Dashboard() {
         api.get("/payments/summary", { params: { from: day, to: day } }),
         // Two years, so the 12 month view can compare with the year before.
         api.get("/payments/summary", { params: { from: monthStart(day, 23), to: day } }),
-        api.get("/payments", { params: { limit: 6 } }),
+        api.get("/payments", { params: { limit: 6, received: 1 } }),
       ]);
 
       setData({
@@ -1066,7 +1066,7 @@ export default function Dashboard() {
                       </div>
                     </div>
                     <p className="shrink-0 text-sm font-bold tabular-nums text-emerald-700">
-                      +{formatMoney(item.amount)}
+                      +{formatMoney(item.received)}
                     </p>
                   </li>
                 ))}

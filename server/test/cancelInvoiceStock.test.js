@@ -14,11 +14,20 @@ const round = (value, places) => Number(Number(value).toFixed(places));
  * as [quantity, average cost]. Like the real database, it saves quantities to 3
  * decimal places and costs to 4.
  */
-function createDatabase({ stock, sales, status = "UNPAID", paid = 0, failAt }) {
+function createDatabase({
+  stock,
+  sales,
+  status = "UNPAID",
+  paid = 0,
+  advance = 0,
+  failAt,
+}) {
   const db = {
     status,
     stock: structuredClone(stock),
     movements: [],
+    // The customer's advance entries, as [type, rupees].
+    advances: [],
   };
   let backup = null;
 
@@ -38,11 +47,31 @@ function createDatabase({ stock, sales, status = "UNPAID", paid = 0, failAt }) {
       if (failAt && sql.includes(failAt)) throw new Error("Database problem");
 
       if (sql.includes("FROM invoices")) {
-        return [[{ id: 1, invoice_number: "INV-1", status: db.status }]];
+        return [
+          [{ id: 1, customer_id: 3, invoice_number: "INV-1", status: db.status }],
+        ];
+      }
+      if (sql.includes("DELETE FROM payments")) {
+        advance = 0;
+        return [{ affectedRows: 1 }];
       }
       if (sql.includes("FROM payments")) {
-        return [[{ payment_count: paid ? 1 : 0, total_paid: paid }]];
+        return [
+          [
+            {
+              payment_count: (paid ? 1 : 0) + (advance ? 1 : 0),
+              total_paid: paid + advance,
+              advance_count: advance ? 1 : 0,
+            },
+          ],
+        ];
       }
+      if (sql.includes("INSERT INTO customer_advances")) {
+        db.advances.push([params[2], params[3]]);
+        return [{ insertId: db.advances.length }];
+      }
+      if (sql.includes("customer_advances")) return [[{ balance: 0 }]];
+      if (sql.includes("FROM customers")) return [[{ id: 3 }]];
       if (sql.includes("movement_type = 'SALE'")) {
         return [
           sales.map(([productId, quantity, unitCost], index) => ({
@@ -257,4 +286,33 @@ test("if cancelling fails, the quantity and cost don't change", async (t) => {
     assert.deepEqual(db.movements, []);
     assert.equal(db.status, "UNPAID");
   }
+});
+
+test("a bill paid from an advance gives it back when cancelled", async (t) => {
+  const { status, body, db } = await cancel(t, {
+    stock: { 1: [10, 200] },
+    sales: [[1, 10, 100]],
+    status: "PAID",
+    advance: 250.5,
+  });
+
+  assert.equal(status, 200);
+  assert.equal(body.data.advance_returned, 250.5);
+  assert.deepEqual(db.advances, [["RETURNED", 250.5]]);
+  assert.equal(db.status, "CANCELLED");
+  assert.deepEqual(db.stock[1], [20, 150]);
+});
+
+test("a bill with an advance and a real payment can't be cancelled", async (t) => {
+  const { status, db } = await cancel(t, {
+    stock: { 1: [10, 200] },
+    sales: [[1, 10, 100]],
+    status: "PARTIAL",
+    paid: 50,
+    advance: 100,
+  });
+
+  assert.equal(status, 409);
+  assert.deepEqual(db.advances, []);
+  assert.equal(db.status, "PARTIAL");
 });

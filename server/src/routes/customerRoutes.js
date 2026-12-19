@@ -4,6 +4,7 @@ const router = express.Router();
 const { MAX_ADDRESS_LENGTH, readAddress } = require("../services/address");
 
 const pool = require("../config/db");
+const { getAdvancesByCustomer } = require("../services/customerAdvances");
 
 const { requireAuth } = require("../middleware/authMiddleware");
 
@@ -1044,6 +1045,7 @@ router.get("/", requireCompanyFeatureForQuery, async (req, res) => {
          FROM invoices
 
          WHERE business_id = ?
+           AND status <> 'CANCELLED'
 
          GROUP BY customer_id
 
@@ -1083,6 +1085,12 @@ router.get("/", requireCompanyFeatureForQuery, async (req, res) => {
         customerType,
       ],
     );
+
+    const advances = await getAdvancesByCustomer(pool, req.user.businessId);
+
+    for (const customer of customers) {
+      customer.advance_balance = advances.get(Number(customer.id)) || 0;
+    }
 
     return res.json({ success: true, data: customers });
   } catch (error) {
