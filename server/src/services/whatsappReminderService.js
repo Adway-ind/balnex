@@ -7,7 +7,11 @@ const {
   cleanText,
   renderTemplate,
   requireReadyTemplate,
+  findReadyPdfTemplate,
 } = require("./whatsappTemplateService");
+const { uploadMessagePdf } = require("./whatsappMedia");
+const { createInvoicePdf } = require("./invoicePdfService");
+const { loadInvoiceForPdf, pdfFileName } = require("./invoicePdfData");
 const {
   startReminder,
   finishReminder,
@@ -17,6 +21,46 @@ const {
 const TRIAL_WHATSAPP_LIMIT = 2;
 
 const reply = (status, body) => ({ status, body });
+
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+
+// "15 Jan 2027". MySQL dates arrive as local midnight, or as "2027-01-15".
+function formatDueDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? ""));
+  const [year, month, day] =
+    value instanceof Date && !Number.isNaN(value.getTime())
+      ? [value.getFullYear(), value.getMonth() + 1, value.getDate()]
+      : match
+        ? match.slice(1).map(Number)
+        : [];
+
+  return year ? `${day} ${MONTHS[month - 1]} ${year}` : null;
+}
+
+/**
+ * Make the invoice's PDF and upload it to Meta for this message. Returns the
+ * header parameter for the template.
+ */
+async function prepareInvoiceDocument({
+  businessId,
+  invoiceId,
+  phoneNumberId,
+  token,
+}) {
+  const loaded = await loadInvoiceForPdf(invoiceId, businessId);
+  if (!loaded) throw new Error("Invoice not found for the PDF");
+
+  const buffer = await createInvoicePdf(loaded.invoice, loaded.items, null);
+  const filename = pdfFileName(loaded.invoice);
+  const id = await uploadMessagePdf({
+    phoneNumberId,
+    token,
+    buffer,
+    fileName: filename,
+  });
+
+  return { type: "document", document: { id, filename } };
+}
 
 // Return a trial credit when Meta did not accept the message.
 async function releaseTrialCredit(businessId) {
@@ -65,8 +109,11 @@ async function sendWhatsAppReminder({
        c.name AS customer_name,
        c.phone AS customer_phone,
        c.whatsapp_consent,
+       b.name AS business_name,
+       COALESCE(i.due_date, i.invoice_date) AS due_date,
        COALESCE(p.total_paid, 0) AS total_paid
      FROM invoices i
+     JOIN businesses b ON b.id = i.business_id
      JOIN customers c
        ON c.id = i.customer_id
       AND c.business_id = i.business_id
@@ -239,9 +286,36 @@ async function sendWhatsAppReminder({
       });
     }
 
+    // The order must match the template text, which has been checked.
+    // {{1}} customer name
+    // {{2}} shop name, since each shop sends from its own number
+    // {{3}} invoice number
+    // {{4}} outstanding balance
+    // {{5}} due date (the invoice date if it has none)
+    const values = [
+      cleanText(invoice.customer_name),
+      cleanText(invoice.business_name),
+      cleanText(invoice.invoice_number),
+      `₹${outstanding.toFixed(2)}`,
+      formatDueDate(invoice.due_date),
+    ];
+
+    // Meta rejects a template with an empty value.
+    if (values.some((value) => !value)) {
+      return reply(400, {
+        success: false,
+        code: "REMINDER_DETAILS_MISSING",
+        message:
+          "This reminder needs your business name, the customer's name, the invoice number and a due date.",
+      });
+    }
+
     // Check this before using a trial credit. Nothing is sent unless Meta has
-    // approved this shop's template.
-    const template = await requireReadyTemplate(businessId);
+    // approved this shop's template. The one with the invoice PDF is used
+    // once it's approved; until then the reminder goes out as text.
+    let template =
+      (await findReadyPdfTemplate(businessId)) ||
+      (await requireReadyTemplate(businessId));
 
     if (trialActive) {
       // Atomically reserve one of the two trial credits.
@@ -277,15 +351,38 @@ async function sendWhatsAppReminder({
       });
     }
 
-    // The order must match the template text, which has been checked.
-    // {{1}} customer name
-    // {{2}} invoice number
-    // {{3}} outstanding balance
-    const values = [
-      cleanText(invoice.customer_name),
-      cleanText(invoice.invoice_number),
-      `₹${outstanding.toFixed(2)}`,
+    // A PDF that can't be made or uploaded must not stop the reminder.
+    let documentParameter = null;
+
+    if (template.kind === "PDF") {
+      try {
+        documentParameter = await prepareInvoiceDocument({
+          businessId,
+          invoiceId,
+          phoneNumberId,
+          token,
+        });
+      } catch (error) {
+        console.error("WhatsApp reminder PDF failed, sending text only:", {
+          businessId,
+          invoiceId,
+          message: error.message,
+          metaCode: error.metaCode,
+        });
+        template = await requireReadyTemplate(businessId);
+      }
+    }
+
+    const components = [
+      {
+        type: "body",
+        parameters: values.map((text) => ({ type: "text", text })),
+      },
     ];
+
+    if (documentParameter) {
+      components.unshift({ type: "header", parameters: [documentParameter] });
+    }
 
     const payload = {
       messaging_product: "whatsapp",
@@ -297,12 +394,7 @@ async function sendWhatsAppReminder({
         language: {
           code: template.language,
         },
-        components: [
-          {
-            type: "body",
-            parameters: values.map((text) => ({ type: "text", text })),
-          },
-        ],
+        components,
       },
     };
 
@@ -402,7 +494,8 @@ async function sendWhatsAppReminder({
       });
     }
 
-    const message = renderTemplate(values);
+    const pdfAttached = Boolean(documentParameter);
+    const message = renderTemplate(values, pdfAttached ? "PDF" : "TEXT");
 
     const historySaved = await finishReminder(reminderId, "SENT", {
       providerMessageId: messageId,
@@ -410,7 +503,9 @@ async function sendWhatsAppReminder({
 
     return reply(201, {
       success: true,
-      message: "WhatsApp accepted the reminder for sending",
+      message: pdfAttached
+        ? "WhatsApp accepted the reminder with the invoice PDF for sending"
+        : "WhatsApp accepted the reminder for sending",
       data: {
         log_id: reminderId,
         history_saved: historySaved,
@@ -421,6 +516,7 @@ async function sendWhatsAppReminder({
         status: "SENT",
         whatsapp_message_id: messageId,
         reminder_message: message,
+        pdf_attached: pdfAttached,
         delivery_confirmed: false,
       },
     });
@@ -461,4 +557,4 @@ async function sendWhatsAppReminder({
   }
 }
 
-module.exports = { sendWhatsAppReminder };
+module.exports = { sendWhatsAppReminder, formatDueDate };

@@ -1,15 +1,34 @@
 const pool = require("../config/db");
 const { decryptAccessToken } = require("./whatsappCredentials");
 const { graphRequest, graphList, whatsappError } = require("./metaGraph");
+const { uploadTemplateSample } = require("./whatsappMedia");
 
-// The variables must stay in this order: customer, invoice, balance. If this
-// text changes, also change WHATSAPP_TEMPLATE_NAME, because Balnex only uses a
-// template whose text matches exactly.
+// Each shop sends from its own number, so the message names the shop.
+// The variables must stay in this order: customer, shop, invoice, balance,
+// due date. If this text changes, also change WHATSAPP_TEMPLATE_NAME, because
+// Balnex only uses a template whose text matches exactly.
 const TEMPLATE_BODY =
-  "Hello {{1}}, this is a payment reminder for invoice {{2}}. " +
-  "Your balance is {{3}}. If you have already paid, please contact us. " +
-  "Thank you.";
-const TEMPLATE_EXAMPLE = ["Asha", "INV-1001", "₹500.00"];
+  "Hello {{1}}, this is a payment reminder from {{2}} for invoice {{3}}. " +
+  "The balance due is {{4}}, due on {{5}}. If you have already paid, " +
+  "please ignore this message or contact us. Thank you.";
+const TEMPLATE_EXAMPLE = [
+  "Asha",
+  "Sri Lakshmi Textiles",
+  "INV-1001",
+  "₹500.00",
+  "15 Jan 2027",
+];
+
+// The same reminder with the invoice PDF attached as a document header. Same
+// variables, same order. If this text changes, also change the PDF template's
+// name, for the same reason as above.
+const PDF_TEMPLATE_BODY =
+  "Hello {{1}}, this is a payment reminder from {{2}} for invoice {{3}}. " +
+  "The balance due is {{4}}, due on {{5}}. The invoice is attached. If you " +
+  "have already paid, please ignore this message or contact us. Thank you.";
+
+const BODIES = { TEXT: TEMPLATE_BODY, PDF: PDF_TEMPLATE_BODY };
+const KINDS = Object.keys(BODIES);
 
 // Ask Meta again when a saved approval is this old.
 const APPROVAL_HOURS = 24;
@@ -25,8 +44,18 @@ const TEMPLATE_EVENTS = new Set([
   "message_template_quality_update",
 ]);
 
-function getTemplateConfig() {
-  const name = process.env.WHATSAPP_TEMPLATE_NAME;
+function requireKind(kind) {
+  if (!KINDS.includes(kind)) throw new Error(`Unknown template kind: ${kind}`);
+}
+
+// The PDF template is named after the text one unless the server sets a name.
+function getTemplateConfig(kind = "TEXT") {
+  requireKind(kind);
+  const textName = process.env.WHATSAPP_TEMPLATE_NAME;
+  const name =
+    kind === "PDF"
+      ? process.env.WHATSAPP_PDF_TEMPLATE_NAME || (textName && `${textName}_pdf`)
+      : textName;
 
   if (!name) {
     throw whatsappError(
@@ -36,7 +65,11 @@ function getTemplateConfig() {
     );
   }
 
-  return { name, language: process.env.WHATSAPP_TEMPLATE_LANGUAGE || "en" };
+  return {
+    kind,
+    name,
+    language: process.env.WHATSAPP_TEMPLATE_LANGUAGE || "en",
+  };
 }
 
 // Meta uses both en_US and en-US.
@@ -46,8 +79,8 @@ const sameLanguage = (a, b) =>
 
 const cleanText = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
 
-const renderTemplate = (values) =>
-  TEMPLATE_BODY.replace(/\{\{(\d)\}\}/g, (match, n) => values[Number(n) - 1]);
+const renderTemplate = (values, kind = "TEXT") =>
+  BODIES[kind].replace(/\{\{(\d)\}\}/g, (match, n) => values[Number(n) - 1]);
 
 /**
  * Decide whether a template from Meta can be used.
@@ -55,14 +88,23 @@ const renderTemplate = (values) =>
  * Only APPROVED can be used. The text must match exactly, because the same
  * variables in a different order would send customers wrong information.
  */
-function getTemplateState(template) {
+function getTemplateState(template, kind = "TEXT") {
+  requireKind(kind);
   const components = Array.isArray(template.components)
     ? template.components
     : [];
+  const type = (component) => String(component?.type).toUpperCase();
+
+  // A PDF template has exactly a document header, then the body.
+  const header = kind === "PDF" ? components[0] : null;
+  const body = kind === "PDF" ? components[1] : components[0];
   const matches =
-    components.length === 1 &&
-    String(components[0].type).toUpperCase() === "BODY" &&
-    cleanText(components[0].text) === TEMPLATE_BODY &&
+    components.length === (kind === "PDF" ? 2 : 1) &&
+    (!header ||
+      (type(header) === "HEADER" &&
+        String(header.format).toUpperCase() === "DOCUMENT")) &&
+    type(body) === "BODY" &&
+    cleanText(body.text) === BODIES[kind] &&
     (!template.parameter_format ||
       String(template.parameter_format).toUpperCase() === "POSITIONAL");
 
@@ -76,20 +118,22 @@ function getTemplateState(template) {
     : "WRONG_CATEGORY";
 }
 
-// Before migration 005, WhatsApp setup and sending must stay blocked.
+// Before migrations 005 and 023, WhatsApp setup and sending must stay blocked.
 function toSetupError(error) {
-  return error.code === "ER_NO_SUCH_TABLE"
+  return ["ER_NO_SUCH_TABLE", "ER_BAD_FIELD_ERROR"].includes(error.code)
     ? whatsappError(
         503,
         "WHATSAPP_SETUP_NOT_READY",
-        "WhatsApp setup isn't ready yet. Run the WhatsApp templates migration.",
+        "WhatsApp setup isn't ready yet. Run the WhatsApp templates migrations.",
       )
     : error;
 }
 
 async function requireTemplateTable() {
   try {
-    await pool.execute("SELECT 1 FROM business_whatsapp_templates LIMIT 1");
+    await pool.execute(
+      "SELECT template_kind FROM business_whatsapp_templates LIMIT 1",
+    );
   } catch (error) {
     throw toSetupError(error);
   }
@@ -120,7 +164,9 @@ async function loadConnection(businessId) {
   };
 }
 
-async function getSavedTemplate(businessId) {
+async function getSavedTemplate(businessId, kind = "TEXT") {
+  requireKind(kind);
+
   try {
     const [rows] = await pool.execute(
       `SELECT t.*,
@@ -132,9 +178,9 @@ async function getSavedTemplate(businessId) {
          JOIN business_whatsapp_connections c
            ON c.business_id = t.business_id
           AND c.waba_id = t.waba_id
-        WHERE t.business_id = ?
+        WHERE t.business_id = ? AND t.template_kind = ?
         LIMIT 1`,
-      [businessId],
+      [businessId, kind],
     );
 
     return rows[0] || null;
@@ -144,14 +190,15 @@ async function getSavedTemplate(businessId) {
 }
 
 // Create this shop's row. Start again if its account or template has changed.
-async function prepareRow({ businessId, wabaId }, { name, language }) {
+async function prepareRow({ businessId, wabaId }, { kind, name, language }) {
   try {
     // MySQL sets these values from left to right, so the values being compared
     // must be updated last.
     await pool.execute(
       `INSERT INTO business_whatsapp_templates
-         (business_id, waba_id, template_name, template_language)
-       SELECT business_id, waba_id, ?, ?
+         (business_id, template_kind, waba_id, template_name,
+          template_language)
+       SELECT business_id, ?, waba_id, ?, ?
          FROM business_whatsapp_connections
         WHERE business_id = ? AND waba_id = ?
        ON DUPLICATE KEY UPDATE
@@ -170,13 +217,13 @@ async function prepareRow({ businessId, wabaId }, { name, language }) {
          waba_id = VALUES(waba_id),
          template_name = VALUES(template_name),
          template_language = VALUES(template_language)`,
-      [name, language, businessId, wabaId],
+      [kind, name, language, businessId, wabaId],
     );
   } catch (error) {
     throw toSetupError(error);
   }
 
-  const saved = await getSavedTemplate(businessId);
+  const saved = await getSavedTemplate(businessId, kind);
 
   if (!saved || saved.waba_id !== wabaId) {
     throw whatsappError(
@@ -211,10 +258,21 @@ async function createTemplate(connection, config) {
   const components = [
     {
       type: "BODY",
-      text: TEMPLATE_BODY,
+      text: BODIES[config.kind],
       example: { body_text: [TEMPLATE_EXAMPLE] },
     },
   ];
+
+  // Meta needs a sample document to review a template with a PDF header.
+  if (config.kind === "PDF") {
+    const handle = await uploadTemplateSample(connection.token);
+
+    components.unshift({
+      type: "HEADER",
+      format: "DOCUMENT",
+      example: { header_handle: [handle] },
+    });
+  }
 
   try {
     const created = await graphRequest(
@@ -248,8 +306,8 @@ async function createTemplate(connection, config) {
  * Ask Meta about this shop's template and save the answer. With `create`, also
  * create the template if it does not exist.
  */
-async function checkTemplate({ businessId, create = false }) {
-  const config = getTemplateConfig();
+async function checkTemplate({ businessId, create = false, kind = "TEXT" }) {
+  const config = getTemplateConfig(kind);
   const connection = await loadConnection(businessId);
 
   for (let attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt += 1) {
@@ -260,7 +318,7 @@ async function checkTemplate({ businessId, create = false }) {
       template = await createTemplate(connection, config);
     }
 
-    const state = template ? getTemplateState(template) : "NOT_CREATED";
+    const state = template ? getTemplateState(template, kind) : "NOT_CREATED";
     const reason = template?.rejected_reason;
 
     const [result] = await pool.execute(
@@ -271,13 +329,15 @@ async function checkTemplate({ businessId, create = false }) {
               template_reason = ?,
               template_checked_at = NOW(),
               revision = revision + 1
-        WHERE business_id = ? AND waba_id = ? AND revision = ?`,
+        WHERE business_id = ? AND template_kind = ? AND waba_id = ?
+          AND revision = ?`,
       [
         template?.id ? String(template.id) : null,
         state.slice(0, 32),
         template?.category ? String(template.category).slice(0, 32) : null,
         reason && reason !== "NONE" ? String(reason).slice(0, 255) : null,
         businessId,
+        kind,
         connection.wabaId,
         saved.revision,
       ],
@@ -308,9 +368,9 @@ function notReady(status) {
  * Return the template to send, or throw an error that stops the reminder. If
  * Meta cannot confirm that the template is ready, nothing is sent.
  */
-async function requireReadyTemplate(businessId) {
-  const config = getTemplateConfig();
-  const saved = await getSavedTemplate(businessId);
+async function requireReadyTemplate(businessId, kind = "TEXT") {
+  const config = getTemplateConfig(kind);
+  const saved = await getSavedTemplate(businessId, kind);
 
   if (
     saved &&
@@ -333,12 +393,13 @@ async function requireReadyTemplate(businessId) {
   let state;
 
   try {
-    state = await checkTemplate({ businessId });
+    state = await checkTemplate({ businessId, kind });
   } catch (error) {
     if (error.expose) throw error;
 
     console.error("WhatsApp template check failed:", {
       businessId,
+      kind,
       message: error.message,
       metaCode: error.metaCode,
     });
@@ -352,6 +413,25 @@ async function requireReadyTemplate(businessId) {
   if (state !== "APPROVED") throw notReady(state);
 
   return config;
+}
+
+/**
+ * Return the PDF template if Meta has approved it, or null. Never throws, so
+ * the reminder can go out as text while the PDF template isn't ready.
+ */
+async function findReadyPdfTemplate(businessId) {
+  try {
+    return await requireReadyTemplate(businessId, "PDF");
+  } catch (error) {
+    if (!error.expose) {
+      console.error("WhatsApp PDF template check failed:", {
+        businessId,
+        message: error.message,
+      });
+    }
+
+    return null;
+  }
 }
 
 /**
@@ -387,6 +467,8 @@ async function applyTemplateUpdates(body) {
 
 module.exports = {
   TEMPLATE_BODY,
+  PDF_TEMPLATE_BODY,
+  KINDS,
   cleanText,
   renderTemplate,
   getTemplateState,
@@ -394,5 +476,6 @@ module.exports = {
   getSavedTemplate,
   checkTemplate,
   requireReadyTemplate,
+  findReadyPdfTemplate,
   applyTemplateUpdates,
 };
