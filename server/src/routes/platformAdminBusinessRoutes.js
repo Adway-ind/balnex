@@ -9,6 +9,8 @@ const {
 const router = express.Router();
 
 // GET /api/platform-admin/businesses?page=1&limit=10&search=
+// One login can hold several businesses on one plan. Pages count accounts (the
+// business that pays), and each account's extra businesses come right after it.
 router.get(
   "/",
   requirePlatformAdmin,
@@ -31,29 +33,43 @@ router.get(
 
       const searchTerm = `%${search}%`;
 
-      // Search by business name, owner name or any user email.
-      const whereSql = search
-        ? `WHERE b.name LIKE ?
-           OR EXISTS (
-             SELECT 1
-             FROM users su
-             WHERE su.business_id = COALESCE(b.billing_business_id, b.id)
-               AND (
-                 su.name LIKE ?
-                 OR su.email LIKE ?
+      // Finds the account by any of its business names, or by a user's name or
+      // email. "main" is the business that pays.
+      const accountSql = `main.billing_business_id IS NULL${
+        search
+          ? ` AND (
+               main.name LIKE ?
+               OR EXISTS (
+                 SELECT 1
+                 FROM businesses extra
+                 WHERE extra.billing_business_id = main.id
+                   AND extra.name LIKE ?
                )
-           )`
-        : "";
+               OR EXISTS (
+                 SELECT 1
+                 FROM users su
+                 WHERE su.business_id = main.id
+                   AND (su.name LIKE ? OR su.email LIKE ?)
+               )
+             )`
+          : ""
+      }`;
 
       const searchParams = search
-        ? [searchTerm, searchTerm, searchTerm]
+        ? [searchTerm, searchTerm, searchTerm, searchTerm]
         : [];
 
-      // Total number of matching businesses.
+      // Matching accounts, and all the businesses in them.
       const [countRows] = await pool.execute(
-        `SELECT COUNT(*) AS total
-         FROM businesses b
-         ${whereSql}`,
+        `SELECT
+           COUNT(*) AS total,
+           COALESCE(SUM(1 + (
+             SELECT COUNT(*)
+             FROM businesses extra
+             WHERE extra.billing_business_id = main.id
+           )), 0) AS total_businesses
+         FROM businesses main
+         WHERE ${accountSql}`,
         searchParams
       );
 
@@ -67,6 +83,7 @@ router.get(
            b.updated_at,
            -- Set for an extra business: the business on the same login that pays.
            b.billing_business_id,
+           main.name AS main_business_name,
 
            -- Primary owner
            owner.id AS owner_id,
@@ -100,7 +117,16 @@ router.get(
            COALESCE(c.customer_count, 0) AS customer_count,
            COALESCE(i.invoice_count, 0) AS invoice_count
 
-         FROM businesses b
+         FROM (
+           SELECT main.id, main.name, main.created_at
+           FROM businesses main
+           WHERE ${accountSql}
+           ORDER BY main.created_at DESC, main.id DESC
+           LIMIT ${limit} OFFSET ${offset}
+         ) main
+
+         INNER JOIN businesses b
+           ON b.id = main.id OR b.billing_business_id = main.id
 
          -- Get the first registered OWNER.
          LEFT JOIN users owner
@@ -157,10 +183,8 @@ router.get(
            GROUP BY business_id
          ) i ON i.business_id = b.id
 
-         ${whereSql}
-
-         ORDER BY b.created_at DESC, b.id DESC
-         LIMIT ${limit} OFFSET ${offset}`,
+         ORDER BY main.created_at DESC, main.id DESC,
+                  b.billing_business_id IS NOT NULL, b.id`,
         searchParams
       );
 
@@ -173,6 +197,7 @@ router.get(
           page,
           limit,
           total,
+          totalBusinesses: Number(countRows[0].total_businesses),
           totalPages: Math.ceil(total / limit),
         },
       });

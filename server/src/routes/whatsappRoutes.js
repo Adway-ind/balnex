@@ -15,6 +15,7 @@ const {
 } = require("../services/whatsappConnectionService");
 const {
   TEMPLATE_BODY,
+  PDF_TEMPLATE_BODY,
   getSavedTemplate,
   checkTemplate,
   applyTemplateUpdates,
@@ -197,14 +198,30 @@ router.get("/connection", async (req, res) => {
     );
 
     let saved = null;
+    let savedPdf = null;
     let templateReady = true;
 
     try {
       saved = await getSavedTemplate(businessId);
+      savedPdf = await getSavedTemplate(businessId, "PDF");
     } catch (error) {
       if (error.code !== "WHATSAPP_SETUP_NOT_READY") throw error;
       templateReady = false;
     }
+
+    const preview = (body) =>
+      body
+        .replace("{{1}}", "[customer]")
+        .replace("{{2}}", "[your business name]")
+        .replace("{{3}}", "[invoice number]")
+        .replace("{{4}}", "[balance]")
+        .replace("{{5}}", "[due date]");
+    const status = (row) =>
+      row && {
+        status: row.template_status,
+        reason: row.template_reason,
+        checked_at: row.template_checked_at,
+      };
 
     return res.json({
       success: true,
@@ -212,14 +229,11 @@ router.get("/connection", async (req, res) => {
       graph_version: GRAPH_VERSION,
       data: rows[0] || null,
       template_ready: templateReady,
-      template_preview: TEMPLATE_BODY.replace("{{1}}", "[customer]")
-        .replace("{{2}}", "[invoice number]")
-        .replace("{{3}}", "[balance]"),
-      template: saved && {
-        status: saved.template_status,
-        reason: saved.template_reason,
-        checked_at: saved.template_checked_at,
-      },
+      template_preview: preview(TEMPLATE_BODY),
+      template: status(saved),
+      // Sent with the invoice PDF once approved; the text one until then.
+      pdf_template_preview: preview(PDF_TEMPLATE_BODY),
+      pdf_template: status(savedPdf),
     });
   } catch (error) {
     return sendSetupError(res, error, "Unable to load your WhatsApp setup.");
@@ -249,14 +263,17 @@ router.post(
       });
 
       // The connection is saved, so a template problem is not a signup error.
-      // This only checks: the shop chooses when to create the template.
-      try {
-        await checkTemplate({ businessId });
-      } catch (error) {
-        console.error("WhatsApp template check after signup failed:", {
-          message: error.message,
-          metaCode: error.metaCode,
-        });
+      // This only checks: the shop chooses when to create the templates.
+      for (const kind of ["TEXT", "PDF"]) {
+        try {
+          await checkTemplate({ businessId, kind });
+        } catch (error) {
+          console.error("WhatsApp template check after signup failed:", {
+            kind,
+            message: error.message,
+            metaCode: error.metaCode,
+          });
+        }
       }
 
       return res.status(201).json({
@@ -283,6 +300,7 @@ router.post(
 
       await checkAccount(businessId);
       await checkTemplate({ businessId });
+      await checkTemplate({ businessId, kind: "PDF" });
 
       return res.json({ success: true });
     } catch (error) {
@@ -296,15 +314,26 @@ router.post(
 );
 
 // POST /api/whatsapp/setup/template
+// Body: { kind?: "TEXT" | "PDF" }
 // Create this shop's reminder template, or check it if it already exists.
 router.post(
   "/setup/template",
   requirePlatformFeature("WHATSAPP"),
   async (req, res) => {
     try {
+      const kind = req.body?.kind ?? "TEXT";
+
+      if (!["TEXT", "PDF"].includes(kind)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid reminder message type.",
+        });
+      }
+
       await checkTemplate({
         businessId: assertBusinessContext(req),
         create: true,
+        kind,
       });
 
       return res.json({ success: true });

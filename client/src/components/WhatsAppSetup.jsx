@@ -361,16 +361,19 @@ export default function WhatsAppSetup() {
     }
   };
 
-  const createTemplate = () => {
+  const createTemplate = (kind = "TEXT") => {
+    const pdf = kind === "PDF";
+    const preview = pdf ? data.pdf_template_preview : data.template_preview;
+
     if (
       window.confirm(
-        `Send this message to Meta for approval?\n\n${data.template_preview}`,
+        `Send this message to Meta for approval?${pdf ? " The invoice PDF is attached to it." : ""}\n\n${preview}`,
       )
     ) {
       run(
-        "template",
+        pdf ? "pdf-template" : "template",
         async () => {
-          await api.post("/whatsapp/setup/template");
+          await api.post("/whatsapp/setup/template", { kind });
           return "Reminder message checked. See its status below.";
         },
         "Unable to create the reminder message.",
@@ -380,6 +383,9 @@ export default function WhatsAppSetup() {
 
   const templateStatus = data?.template?.status || "NOT_CREATED";
   const [type, title, text, canCreate] = TEMPLATE[templateStatus] || OTHER;
+  const pdfStatus = data?.pdf_template?.status || "NOT_CREATED";
+  const [pdfType, pdfTitle, pdfText, canCreatePdf] =
+    TEMPLATE[pdfStatus] || OTHER;
   const isActive = connection?.status === "ACTIVE";
 
   return (
@@ -467,11 +473,53 @@ export default function WhatsAppSetup() {
         </section>
       )}
 
+      {isActive && data.template_ready && (
+        <section className="rounded-lg border border-slate-200 p-5">
+          <h3 className="text-sm font-semibold text-slate-950">
+            3. Reminder with invoice PDF
+          </h3>
+          <p className="mt-1 text-sm text-slate-600">
+            Once Meta approves this, reminders attach the invoice PDF. Until
+            then, Balnex sends the message above without it.
+          </p>
+          <p className="mt-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+            <span className="mb-1 block font-medium text-slate-900">
+              📄 invoice PDF
+            </span>
+            {data.pdf_template_preview}
+          </p>
+          <div className="mt-4">
+            <Notice type={pdfType} title={pdfTitle}>
+              {pdfStatus === "APPROVED"
+                ? "Meta has approved this message. Reminders now include the invoice PDF."
+                : ["PENDING", "IN_APPEAL"].includes(pdfStatus)
+                  ? "Meta is reviewing this message. Until it's approved, reminders go out without the PDF."
+                  : pdfText}
+              {data.pdf_template?.reason && (
+                <span className="mt-1 block">
+                  Reason from Meta: {data.pdf_template.reason}
+                </span>
+              )}
+            </Notice>
+          </div>
+        </section>
+      )}
+
       {data?.available && connection && (
         <div className="flex flex-wrap gap-2">
           {isActive && data.template_ready && canCreate && (
-            <Button onClick={createTemplate} disabled={Boolean(busy)}>
+            <Button onClick={() => createTemplate()} disabled={Boolean(busy)}>
               {busy === "template" ? "Sending..." : "Create reminder message"}
+            </Button>
+          )}
+          {isActive && data.template_ready && canCreatePdf && (
+            <Button
+              onClick={() => createTemplate("PDF")}
+              disabled={Boolean(busy)}
+            >
+              {busy === "pdf-template"
+                ? "Sending..."
+                : "Create PDF reminder message"}
             </Button>
           )}
           {connection.status !== "DISCONNECTED" && (
