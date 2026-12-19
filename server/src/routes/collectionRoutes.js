@@ -1,6 +1,7 @@
 const express = require("express");
 const pool = require("../config/db");
 const { requireAuth } = require("../middleware/authMiddleware");
+const { moneyReceived } = require("../services/customerAdvances");
 
 const router = express.Router();
 const MAX_LIMIT = 500;
@@ -54,6 +55,9 @@ const invalidDates = (res) =>
   });
 
 // GET /api/payments?from=YYYY-MM-DD&to=YYYY-MM-DD&page=1&limit=100
+// `amount` is what went on the bill and `received` is the money that came in,
+// with any part kept as an advance. received=1 leaves out bills paid from an
+// advance, because no money came in for those.
 // Payments stay listed even if their customer has been deleted.
 router.get("/", async (req, res) => {
   const filter = getFilter(req);
@@ -78,6 +82,9 @@ router.get("/", async (req, res) => {
   }
 
   try {
+    const money = await moneyReceived(pool);
+    if (req.query.received === "1") filter.where += ` AND ${money.where}`;
+
     const [[count]] = await pool.execute(
       `SELECT COUNT(*) AS total
          FROM payments p
@@ -90,6 +97,9 @@ router.get("/", async (req, res) => {
       `SELECT p.id, p.invoice_id, p.amount, p.payment_method,
               DATE_FORMAT(p.payment_date, '%Y-%m-%d') AS payment_date,
               p.notes, p.created_at,
+              ${money.kept} AS advance_kept,
+              CASE WHEN ${money.where} THEN ${money.amount} ELSE 0 END
+                AS received,
               -- Parts of one payment split across invoices share this.
               CASE
                 WHEN p.idempotency_key REGEXP ':[0-9]+$'
@@ -111,6 +121,7 @@ router.get("/", async (req, res) => {
          LEFT JOIN customers c
            ON c.id = i.customer_id
           AND c.business_id = i.business_id
+         ${money.join}
         WHERE ${filter.where}
         ORDER BY p.payment_date DESC, p.id DESC
         LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
@@ -147,14 +158,16 @@ router.get("/summary", async (req, res) => {
   if (!filter) return invalidDates(res);
 
   try {
+    const money = await moneyReceived(pool);
     const [rows] = await pool.execute(
       `SELECT DATE_FORMAT(p.payment_date, '%Y-%m-%d') AS day,
               p.payment_method AS method,
               COUNT(*) AS payment_count,
-              SUM(p.amount) AS amount
+              SUM(${money.amount}) AS amount
          FROM payments p
          JOIN invoices i ON i.id = p.invoice_id
-        WHERE ${filter.where}
+         ${money.join}
+        WHERE ${filter.where} AND ${money.where}
         GROUP BY day, method
         ORDER BY day`,
       filter.params,

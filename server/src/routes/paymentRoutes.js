@@ -4,8 +4,16 @@ const crypto = require("crypto");
 const router = express.Router();
 const pool = require("../config/db");
 const { requireAuth } = require("../middleware/authMiddleware");
+const { hasAdvances, keepAdvance } = require("../services/customerAdvances");
 
 router.use(requireAuth);
+
+// The shop must agree to keep extra money, so a mistyped amount is caught.
+const NOT_READY = {
+  code: "ADVANCES_NOT_READY",
+  message:
+    "Balnex can't keep extra money yet. It needs the customer advances database update. Enter the balance or less."
+};
 
 const ALLOWED_PAYMENT_METHODS = [
   "CASH",
@@ -84,6 +92,7 @@ router.post("/invoices/:id/payments", async (req, res) => {
       payment_date,
       notes = null
     } = req.body || {};
+    const keepExtra = req.body?.keep_advance === true;
 
     const idempotencyKey = req.get("Idempotency-Key");
 
@@ -161,7 +170,8 @@ router.post("/invoices/:id/payments", async (req, res) => {
         amount: paymentAmount,
         payment_method,
         payment_date: dateValue,
-        notes
+        notes,
+        ...(keepExtra ? { keep_advance: true } : {})
       }))
       .digest("hex");
 
@@ -172,7 +182,7 @@ router.post("/invoices/:id/payments", async (req, res) => {
     // Lock invoice first. This serializes payment requests
     // against the same invoice.
     const [invoiceRows] = await connection.execute(
-      `SELECT id, total_amount, status
+      `SELECT id, customer_id, total_amount, status
        FROM invoices
        WHERE id = ? AND business_id = ?
        FOR UPDATE`,
@@ -251,18 +261,54 @@ router.post("/invoices/:id/payments", async (req, res) => {
       Number(invoice.total_amount) - totalPaid
     );
 
-    if (paymentAmount > outstanding + 0.000001) {
-      await connection.rollback();
-      transactionStarted = false;
+    const extraPaise = Math.max(0, toPaise(paymentAmount) - toPaise(outstanding));
 
-      return res.status(400).json({
-        success: false,
-        message: `Payment exceeds outstanding balance of ${outstanding.toFixed(2)}.`
-      });
+    if (extraPaise > 0) {
+      const refuse = async (body) => {
+        await connection.rollback();
+        transactionStarted = false;
+        return res.status(400).json({ success: false, ...body });
+      };
+
+      // An advance is always the extra part of a payment on a bill.
+      if (!keepExtra || toPaise(outstanding) <= 0) {
+        return refuse({
+          code: "PAYMENT_ABOVE_BALANCE",
+          message: `Payment exceeds outstanding balance of ${outstanding.toFixed(2)}.`
+        });
+      }
+
+      if (!(await hasAdvances(connection))) return refuse(NOT_READY);
+
+      // Pay the customer's other bills before keeping money for the next one.
+      const [[others]] = await connection.execute(
+        `SELECT COALESCE(SUM(
+                  GREATEST(0, i.total_amount - COALESCE(p.total_paid, 0))
+                ), 0) AS owed
+           FROM invoices i
+           LEFT JOIN (
+             SELECT invoice_id, SUM(amount) AS total_paid
+               FROM payments
+              GROUP BY invoice_id
+           ) p ON p.invoice_id = i.id
+          WHERE i.business_id = ? AND i.customer_id = ?
+            AND i.id <> ? AND i.status <> 'CANCELLED'`,
+        [req.user.businessId, invoice.customer_id, invoiceId]
+      );
+
+      if (toPaise(others.owed) > 0) {
+        return refuse({
+          code: "OTHER_BILLS_UNPAID",
+          message: `This customer still owes ${Number(others.owed).toFixed(2)} on other bills. Choose "Several invoices" to pay those with the extra money.`
+        });
+      }
     }
 
+    // What goes on this bill. Any extra is kept as the customer's advance.
+    const appliedAmount = fromPaise(toPaise(paymentAmount) - extraPaise);
+
     const newTotalPaid = Number(
-      (totalPaid + paymentAmount).toFixed(2)
+      (totalPaid + appliedAmount).toFixed(2)
     );
 
     const newStatus =
@@ -273,7 +319,7 @@ router.post("/invoices/:id/payments", async (req, res) => {
     const responseBody = buildPaymentResponse({
       id: null,
       invoice_id: invoiceId,
-      amount: paymentAmount,
+      amount: appliedAmount,
       payment_method,
       payment_date: dateValue,
       total_paid: newTotalPaid,
@@ -299,7 +345,7 @@ router.post("/invoices/:id/payments", async (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
       [
         invoiceId,
-        paymentAmount,
+        appliedAmount,
         payment_method,
         dateValue,
         notes,
@@ -309,6 +355,21 @@ router.post("/invoices/:id/payments", async (req, res) => {
     );
 
     responseBody.data.id = insertResult.insertId;
+
+    if (extraPaise > 0) {
+      const advancePaise = await keepAdvance(connection, {
+        businessId: req.user.businessId,
+        customerId: invoice.customer_id,
+        invoiceId,
+        paymentId: insertResult.insertId,
+        paise: extraPaise,
+        userId: req.user.userId
+      });
+
+      responseBody.data.amount_received = paymentAmount;
+      responseBody.data.advance_kept = fromPaise(extraPaise);
+      responseBody.data.customer_advance = fromPaise(advancePaise);
+    }
 
     await connection.execute(
       `UPDATE invoices
@@ -421,6 +482,7 @@ router.post("/invoice-payments/split", async (req, res) => {
       payment_date,
       notes = null
     } = req.body || {};
+    const keepExtra = req.body?.keep_advance === true;
 
     const customerId = Number(customer_id);
     const idempotencyKey = req.get("Idempotency-Key");
@@ -494,7 +556,8 @@ router.post("/invoice-payments/split", async (req, res) => {
         order,
         payment_method,
         payment_date: dateValue,
-        notes
+        notes,
+        ...(keepExtra ? { keep_advance: true } : {})
       }))
       .digest("hex");
 
@@ -594,10 +657,17 @@ router.post("/invoice-payments/split", async (req, res) => {
       });
     }
 
-    if (amountPaise > owedPaise) {
+    const extraPaise = Math.max(0, amountPaise - owedPaise);
+
+    if (extraPaise > 0 && !keepExtra) {
       return fail(400, {
+        code: "PAYMENT_ABOVE_BALANCE",
         message: `Payment exceeds the customer's outstanding balance of ${fromPaise(owedPaise).toFixed(2)}.`
       });
+    }
+
+    if (extraPaise > 0 && !(await hasAdvances(connection))) {
+      return fail(400, NOT_READY);
     }
 
     const { parts } = splitPayment(invoices, amountPaise, order);
@@ -657,8 +727,25 @@ router.post("/invoice-payments/split", async (req, res) => {
       payment_method,
       payment_date: dateValue,
       payments: recorded,
-      customer_outstanding: fromPaise(owedPaise - amountPaise)
+      customer_outstanding: fromPaise(Math.max(0, owedPaise - amountPaise))
     });
+
+    // Everything is paid, so the rest waits for the next bill. It's saved
+    // with the last part of this payment.
+    if (extraPaise > 0) {
+      const last = recorded.at(-1);
+      const advancePaise = await keepAdvance(connection, {
+        businessId: req.user.businessId,
+        customerId,
+        invoiceId: last.invoice_id,
+        paymentId: last.id,
+        paise: extraPaise,
+        userId: req.user.userId
+      });
+
+      responseBody.data.advance_kept = fromPaise(extraPaise);
+      responseBody.data.customer_advance = fromPaise(advancePaise);
+    }
 
     // The first part keeps the reply, for repeats of this request.
     await connection.execute(

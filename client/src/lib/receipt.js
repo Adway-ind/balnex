@@ -94,6 +94,7 @@ const METHOD_LABELS = {
   UPI: "UPI",
   BANK_TRANSFER: "Bank transfer",
   CARD: "Card",
+  ADVANCE: "Advance",
   OTHER: "Other",
 };
 
@@ -154,6 +155,9 @@ function shareText(receipt) {
         }`,
       );
     }
+  }
+  if (receipt.advance > 0) {
+    lines.push(`Kept as advance for the next bill: ${formatMoney(receipt.advance)}`);
   }
   if (receipt.owedNow != null) {
     lines.push(`Still owed on all invoices: ${formatMoney(receipt.owedNow)}`);
@@ -385,6 +389,7 @@ function receiptBody(receipt) {
           ${row("Paid by", `<span class="method">${esc(methodName(receipt.method))}</span>`)}
           ${row("Date", esc(formatReceiptDate(receipt.date)))}
           ${single ? row("Invoice", esc(single.number)) : ""}
+          ${receipt.advance > 0 ? row("Kept for next bill", esc(formatMoney(receipt.advance))) : ""}
           ${receipt.reference ? row("Reference", esc(receipt.reference)) : ""}
           ${receipt.notes ? row("Note", esc(receipt.notes)) : ""}
         </div>

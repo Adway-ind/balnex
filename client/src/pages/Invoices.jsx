@@ -239,7 +239,9 @@ export default function Invoices({
     if (!selectedInvoice?.id || cancellingInvoice) return;
 
     const status = String(selectedInvoice.status || "").toUpperCase();
-    const paidAmount = Number(selectedInvoice.total_paid || 0);
+    // An advance goes back to the customer, so it doesn't stop cancelling.
+    const advancePaid = Number(selectedInvoice.advance_paid || 0);
+    const paidAmount = Number(selectedInvoice.total_paid || 0) - advancePaid;
 
     if (status === "CANCELLED") {
       setDetailError("This invoice is already cancelled.");
@@ -254,7 +256,11 @@ export default function Invoices({
     const confirmed = window.confirm(
       `Are you sure you want to cancel invoice ${
         selectedInvoice.invoice_number || ""
-      }?\n\nThis action cannot be undone. Any stock deducted by this invoice will be restored.`,
+      }?\n\nThis action cannot be undone. Any stock deducted by this invoice will be restored.${
+        advancePaid > 0
+          ? `\n\nThe ${money(advancePaid)} advance used on it goes back to the customer.`
+          : ""
+      }`,
     );
 
     if (!confirmed) return;
@@ -464,10 +470,16 @@ export default function Invoices({
   }
 
   // Close the form, so the same invoice can't be created again.
-  async function finishInvoice() {
+  async function finishInvoice(response) {
+    const used = Number(response?.data?.data?.advance_used) || 0;
+
     setOpen(false);
     setDraft(null);
-    setSuccess("Invoice generated and recorded successfully.");
+    setSuccess(
+      `Invoice generated and recorded successfully.${
+        used > 0 ? ` ${money(used)} was taken from the customer's advance.` : ""
+      }`,
+    );
 
     if (embedded && onInvoiceCreated) {
       onInvoiceCreated();
@@ -1202,7 +1214,9 @@ export default function Invoices({
                     </button>
                     {String(selectedInvoice.status || "").toUpperCase() !==
                       "CANCELLED" &&
-                      Number(selectedInvoice.total_paid || 0) === 0 && (
+                      Number(selectedInvoice.total_paid || 0) -
+                        Number(selectedInvoice.advance_paid || 0) ===
+                        0 && (
                         <button
                           type="button"
                           onClick={cancelSelectedInvoice}

@@ -103,10 +103,19 @@ const emptyForm = (overrides = {}) => ({
   amount: "",
   payment_method: "UPI",
   notes: "",
+  // Keep money above the balance for the customer's next bill.
+  keep_advance: false,
   ...overrides,
 });
 
 const toPaise = (value) => Math.round(Number(value || 0) * 100);
+
+// The money that came in: what went on the bill, plus any part kept as an
+// advance. Nothing comes in when an advance pays a bill.
+const receivedPaise = (payment) =>
+  payment.payment_method === "ADVANCE"
+    ? 0
+    : toPaise(payment.amount) + toPaise(payment.advance_kept);
 
 /**
  * Show how an amount will be split across a customer's unpaid invoices. The
@@ -192,6 +201,11 @@ function MethodBadge({ method }) {
       style: "bg-amber-50 text-amber-700 ring-amber-600/20",
       dot: "bg-amber-600",
     },
+    ADVANCE: {
+      label: "Advance",
+      style: "bg-violet-50 text-violet-700 ring-violet-600/20",
+      dot: "bg-violet-600",
+    },
     OTHER: {
       label: "Other",
       style: "bg-slate-100 text-slate-700 ring-slate-500/20",
@@ -276,7 +290,8 @@ function printPaymentReceipt(payment, businessSettings, invoicePayments = []) {
     method: payment.payment_method,
     reference: payment.transaction_reference || "",
     notes: payment.notes || "",
-    amount: Number(payment.amount) || 0,
+    amount: receivedPaise(payment) / 100,
+    advance: Number(payment.advance_kept) || 0,
     invoices: [
       {
         number: payment.invoice_number || `Invoice #${payment.invoice_id}`,
@@ -303,7 +318,9 @@ const byDateThenId = (a, b) =>
 function printSplitReceipt(parts, businessSettings, allPayments, owedNow) {
   const sorted = [...parts].sort((a, b) => Number(a.id) - Number(b.id));
   const first = sorted[0];
-  const total = sorted.reduce((sum, part) => sum + toPaise(part.amount), 0) / 100;
+  const total = sorted.reduce((sum, part) => sum + receivedPaise(part), 0) / 100;
+  const advance =
+    sorted.reduce((sum, part) => sum + toPaise(part.advance_kept), 0) / 100;
 
   // Each invoice's balance just after its part, from its payment history.
   const invoices = sorted.map((part) => {
@@ -331,6 +348,7 @@ function printSplitReceipt(parts, businessSettings, allPayments, owedNow) {
     reference: "",
     notes: first.notes || "",
     amount: total,
+    advance,
     invoices,
     owedNow: owedNow == null ? null : Number(owedNow),
   });
@@ -517,7 +535,7 @@ export default function Payments({
 
   const totalCollected = useMemo(
     () =>
-      payments.reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0),
+      payments.reduce((sum, payment) => sum + receivedPaise(payment), 0) / 100,
     [payments],
   );
 
@@ -526,10 +544,10 @@ export default function Payments({
       payments.reduce(
         (sum, payment) =>
           payment.payment_method === "UPI"
-            ? sum + (Number(payment.amount) || 0)
+            ? sum + receivedPaise(payment)
             : sum,
         0,
-      ),
+      ) / 100,
     [payments],
   );
 
@@ -538,6 +556,8 @@ export default function Payments({
     setForm((current) => ({
       ...current,
       [name]: value,
+      // Ask again if the amount changes, in case the new one is a mistake.
+      ...(name === "amount" ? { keep_advance: false } : {}),
     }));
   }
 
@@ -609,6 +629,28 @@ export default function Payments({
   );
   const isSplit = form.mode === "split";
 
+  // Money above what's owed can wait for the customer's next bill. Their
+  // other unpaid bills come first.
+  const chosen = isSplit ? selectedCustomer : selectedInvoice;
+  const extraPaise = chosen
+    ? Math.max(
+        0,
+        toPaise(form.amount) -
+          toPaise(isSplit ? customerOwes : selectedOutstanding),
+      )
+    : 0;
+  const otherDuesPaise =
+    isSplit || !selectedInvoice
+      ? 0
+      : outstandingInvoices
+          .filter(
+            (invoice) =>
+              String(invoice.customer_id) ===
+                String(selectedInvoice.customer_id) &&
+              String(invoice.id) !== String(selectedInvoice.id),
+          )
+          .reduce((sum, invoice) => sum + toPaise(invoice.outstanding_balance), 0);
+
   function openModal() {
     const saved = readPending();
 
@@ -643,12 +685,11 @@ export default function Payments({
       return "Enter an amount above zero, with up to 2 decimal places.";
     }
 
-    if (isSplit) {
-      if (toPaise(form.amount) > toPaise(customerOwes)) {
-        return `That's more than ${selectedCustomer.name} owes. Enter ${formatMoney(customerOwes)} or less.`;
-      }
-    } else if (amount > selectedOutstanding) {
-      return `The payment can't be more than the ${formatMoney(selectedOutstanding)} balance.`;
+    if (extraPaise > 0 && otherDuesPaise > 0) {
+      return `${selectedInvoice.customer_name || "This customer"} also owes ${formatMoney(otherDuesPaise / 100)} on other invoices. Pay several invoices at once instead.`;
+    }
+    if (extraPaise > 0 && !form.keep_advance) {
+      return `That's ${formatMoney(extraPaise / 100)} more than is owed. Tick the box to keep it for the next bill, or enter less.`;
     }
 
     return form.notes.length > 255 ? "Notes can have up to 255 characters." : "";
@@ -712,6 +753,7 @@ export default function Payments({
               amount: form.amount,
               payment_method: form.payment_method,
               notes: form.notes.trim(),
+              keep_advance: extraPaise > 0 && form.keep_advance,
             }
           : {
               mode: "one",
@@ -719,6 +761,7 @@ export default function Payments({
               amount: form.amount,
               payment_method: form.payment_method,
               notes: form.notes.trim(),
+              keep_advance: extraPaise > 0 && form.keep_advance,
             },
       };
 
@@ -736,6 +779,7 @@ export default function Payments({
         payment_method: attempt.form.payment_method,
         payment_date: attempt.paymentDate,
         notes: attempt.form.notes || null,
+        ...(attempt.form.keep_advance ? { keep_advance: true } : {}),
       };
       const splitting = attempt.form.mode === "split";
       const response = await api.post(
@@ -757,15 +801,19 @@ export default function Payments({
       }
 
       const parts = response.data.data?.payments;
+      const kept = Number(response.data.data?.advance_kept) || 0;
       await finishPayment(
-        splitting && Array.isArray(parts)
+        (splitting && Array.isArray(parts)
           ? `${formatMoney(attempt.form.amount)} recorded across ${parts.length} ${parts.length === 1 ? "invoice" : "invoices"}: ${parts
               .map(
                 (part) =>
                   `${part.invoice_number || `Invoice #${part.invoice_id}`} ${formatMoney(part.amount)}${part.invoice_status === "PAID" ? " (paid)" : ""}`,
               )
               .join(", ")}.`
-          : "Payment recorded.",
+          : "Payment recorded.") +
+          (kept > 0
+            ? ` ${formatMoney(kept)} is kept as an advance for the next bill.`
+            : ""),
       );
     } catch (error) {
       if (
@@ -850,7 +898,7 @@ export default function Payments({
               icon={Wallet}
               label="Total Collections"
               value={loading ? "—" : formatMoney(totalCollected)}
-              detail={`${payments.length} payments recorded`}
+              detail={`${payments.filter((payment) => payment.payment_method !== "ADVANCE").length} payments received`}
               accent="indigo"
             />
 
@@ -1035,14 +1083,20 @@ export default function Payments({
 
                         <td className="py-4 pl-4 pr-6 text-right whitespace-nowrap">
                           <span className="text-sm font-bold text-emerald-700">
-                            +{formatMoney(payment.amount)}
+                            {payment.payment_method === "ADVANCE" ? "" : "+"}
+                            {formatMoney(payment.amount)}
                           </span>
+                          {Number(payment.advance_kept) > 0 && (
+                            <span className="mt-1 block text-xs font-semibold text-violet-700">
+                              +{formatMoney(payment.advance_kept)} advance
+                            </span>
+                          )}
                           {splitParts(payment) && (
                             <span className="mt-1 block text-xs font-semibold text-indigo-700">
                               Part of{" "}
                               {formatMoney(
                                 splitParts(payment).reduce(
-                                  (sum, part) => sum + toPaise(part.amount),
+                                  (sum, part) => sum + receivedPaise(part),
                                   0,
                                 ) / 100,
                               )}
@@ -1050,7 +1104,8 @@ export default function Payments({
                           )}
                         </td>
                         <td className="px-4 py-4 text-right">
-                          <button
+                          {/* An advance is on the receipt it came in with. */}
+                          {payment.payment_method !== "ADVANCE" && <button
                             type="button"
                             onClick={() => {
                               try {
@@ -1069,7 +1124,7 @@ export default function Payments({
                             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
                           >
                             <ReceiptText size={14} /> Receipt
-                          </button>
+                          </button>}
                         </td>
                       </tr>
                     ))}
@@ -1448,10 +1503,6 @@ export default function Payments({
                     name="amount"
                     type="number"
                     min="0.01"
-                    max={
-                      (isSplit ? customerOwes : selectedOutstanding) ||
-                      undefined
-                    }
                     step="0.01"
                     value={form.amount}
                     onChange={(event) => {
@@ -1464,6 +1515,57 @@ export default function Payments({
                   />
                 </div>
               </div>
+
+              {extraPaise > 0 &&
+                (otherDuesPaise > 0 ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+                    <p>
+                      That&apos;s {formatMoney(extraPaise / 100)} more than this
+                      invoice. {selectedInvoice.customer_name || "This customer"}{" "}
+                      also owes {formatMoney(otherDuesPaise / 100)} on other
+                      invoices, so pay those first.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormError("");
+                        setForm((current) => ({
+                          ...current,
+                          mode: "split",
+                          customer_id: String(selectedInvoice.customer_id),
+                          invoice_id: "",
+                        }));
+                      }}
+                      className="mt-2 font-bold underline"
+                    >
+                      Pay several invoices
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-violet-200 bg-violet-50 p-3.5 text-xs text-violet-950">
+                    <input
+                      type="checkbox"
+                      checked={form.keep_advance}
+                      onChange={(event) => {
+                        setFormError("");
+                        setForm((current) => ({
+                          ...current,
+                          keep_advance: event.target.checked,
+                        }));
+                      }}
+                      className="mt-0.5 h-4 w-4"
+                    />
+                    <span>
+                      <strong>
+                        Keep the extra {formatMoney(extraPaise / 100)} as an
+                        advance
+                      </strong>
+                      <span className="mt-0.5 block">
+                        It will be taken off this customer&apos;s next bill.
+                      </span>
+                    </span>
+                  </label>
+                ))}
 
               {isSplit && selectedCustomer && (
                 <div className="space-y-3">
@@ -1489,13 +1591,6 @@ export default function Payments({
                       <option value="oldest">Oldest invoice first</option>
                     </select>
                   </div>
-
-                  {toPaise(form.amount) > toPaise(customerOwes) && (
-                    <p role="alert" className="text-xs font-medium text-rose-700">
-                      That&apos;s more than {selectedCustomer.name} owes. Enter{" "}
-                      {formatMoney(customerOwes)} or less.
-                    </p>
-                  )}
 
                   <div className="overflow-hidden rounded-xl border border-slate-200">
                     <p className="border-b border-slate-100 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700">

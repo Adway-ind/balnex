@@ -1,4 +1,5 @@
 const pool = require("../config/db");
+const { moneyReceived } = require("./customerAdvances");
 
 const MONTHS_TO_SHOW = 6;
 
@@ -31,6 +32,7 @@ function localDateKey(date) {
 }
 
 async function loadAnalytics(businessId) {
+  const money = await moneyReceived(pool);
   const [invoiceResult, paymentResult] = await Promise.all([
     pool.execute(
       `SELECT
@@ -85,13 +87,17 @@ LEFT JOIN customers c
     ),
 
     pool.execute(
-      `SELECT p.amount, p.payment_date
+      `SELECT ${money.amount} AS amount, p.payment_date
 
        FROM payments p
 
        INNER JOIN invoices i ON i.id = p.invoice_id
 
+       ${money.join}
+
        WHERE i.business_id = ?
+
+         AND ${money.where}
 
          AND (i.status IS NULL OR UPPER(i.status) <> 'CANCELLED')
 
@@ -303,6 +309,7 @@ LEFT JOIN customers c
  */
 
 async function loadDetailedBusinessContext(businessId, question) {
+  const money = await moneyReceived(pool);
   const text = String(question || "").toLowerCase();
 
   const context = {
@@ -437,7 +444,7 @@ async function loadDetailedBusinessContext(businessId, question) {
 
   if (asksPayment) {
     const [rows] = await pool.execute(
-      `SELECT p.payment_date, p.amount, p.payment_method,
+      `SELECT p.payment_date, ${money.amount} AS amount, p.payment_method,
 
               i.invoice_number, COALESCE(c.name, 'Deleted customer') AS customer_name
 
@@ -445,9 +452,13 @@ async function loadDetailedBusinessContext(businessId, question) {
 
        INNER JOIN invoices i ON i.id = p.invoice_id
 
+       ${money.join}
+
        LEFT JOIN customers c ON c.id = i.customer_id AND c.business_id = i.business_id
 
        WHERE i.business_id = ?
+
+         AND ${money.where}
 
          AND (i.status IS NULL OR UPPER(i.status) <> 'CANCELLED')
 
@@ -494,13 +505,17 @@ async function loadDetailedBusinessContext(businessId, question) {
 
               COUNT(*) AS payment_count,
 
-              COALESCE(SUM(p.amount), 0) AS collected
+              COALESCE(SUM(${money.amount}), 0) AS collected
 
        FROM payments p
 
        INNER JOIN invoices i ON i.id = p.invoice_id
 
+       ${money.join}
+
        WHERE i.business_id = ?
+
+         AND ${money.where}
 
          AND (i.status IS NULL OR UPPER(i.status) <> 'CANCELLED')
 
@@ -1134,13 +1149,17 @@ async function loadDetailedBusinessContext(businessId, question) {
     const [paymentRows] = await pool.execute(
       `SELECT DATE_FORMAT(p.payment_date, '%Y-%m') AS month_key,
 
-              COUNT(*) AS payment_count, COALESCE(SUM(p.amount), 0) AS collected
+              COUNT(*) AS payment_count, COALESCE(SUM(${money.amount}), 0) AS collected
 
        FROM payments p
 
        INNER JOIN invoices i ON i.id = p.invoice_id
 
+       ${money.join}
+
        WHERE i.business_id = ?
+
+         AND ${money.where}
 
          AND (i.status IS NULL OR UPPER(i.status) <> 'CANCELLED')
 
@@ -1233,13 +1252,17 @@ async function loadDetailedBusinessContext(businessId, question) {
     const [yearPaymentRows] = await pool.execute(
       `SELECT YEAR(p.payment_date) AS year_key, COUNT(*) AS payment_count,
 
-              COALESCE(SUM(p.amount), 0) AS collected
+              COALESCE(SUM(${money.amount}), 0) AS collected
 
        FROM payments p
 
        INNER JOIN invoices i ON i.id = p.invoice_id
 
+       ${money.join}
+
        WHERE i.business_id = ?
+
+         AND ${money.where}
 
          AND (i.status IS NULL OR UPPER(i.status) <> 'CANCELLED')
 

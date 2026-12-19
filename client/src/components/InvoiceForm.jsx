@@ -737,7 +737,7 @@ function ItemCard({
 }
 
 /** Show the totals from the API. */
-function Totals({ totals, error, onRetry, isGst }) {
+function Totals({ totals, error, onRetry, isGst, advance }) {
   if (error) return <ErrorMessage onRetry={onRetry}>{error}</ErrorMessage>;
 
   const rows = totals
@@ -774,6 +774,20 @@ function Totals({ totals, error, onRetry, isGst }) {
               : formatMoney(totals.total)}
         </dd>
       </div>
+      {advance > 0 && totals?.total > 0 && (
+        <>
+          <div className="flex justify-between gap-4 text-violet-800">
+            <dt>From advance</dt>
+            <dd className="font-medium">
+              {formatMoney(-Math.min(advance, totals.total))}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-4 font-bold text-slate-950">
+            <dt>Left to pay</dt>
+            <dd>{formatMoney(Math.max(0, totals.total - advance))}</dd>
+          </div>
+        </>
+      )}
       {totals?.message && (
         <p className="text-sm text-amber-900">{totals.message}</p>
       )}
@@ -839,7 +853,34 @@ export default function InvoiceForm({
   const [tried, setTried] = useState(false);
   const [failed, setFailed] = useState("");
   const [saving, setSaving] = useState(false);
+  // What this customer paid ahead, as { customerId, amount }.
+  const [advance, setAdvance] = useState(null);
+  const [useAdvance, setUseAdvance] = useState(true);
   const closeButton = useRef(null);
+
+  const customerId = customer ? Number(customer.id) : null;
+
+  useEffect(() => {
+    if (!customerId || isQuote) return undefined;
+    let current = true;
+
+    api
+      .get(`/invoices/customer/${customerId}/advance`)
+      .then(({ data }) => {
+        if (!current) return;
+        setAdvance({ customerId, amount: Number(data.data.advance) || 0 });
+        setUseAdvance(true);
+      })
+      // The bill can still be made. The API takes the advance off anyway.
+      .catch(() => {});
+
+    return () => {
+      current = false;
+    };
+  }, [customerId, isQuote]);
+
+  const advanceAmount =
+    !isQuote && advance?.customerId === customerId ? advance.amount : 0;
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -1128,9 +1169,11 @@ export default function InvoiceForm({
         : await saveSafely("invoice", {
             path: "/invoices",
             label: `${formatMoney(totals.total)} invoice for ${customer.name}`,
-            body: quotation
-              ? { ...request, quotation_id: Number(quotation.id) }
-              : request,
+            body: {
+              ...request,
+              ...(quotation ? { quotation_id: Number(quotation.id) } : {}),
+              ...(useAdvance ? {} : { use_advance: false }),
+            },
           });
       await onCreated(response);
     } catch (err) {
@@ -1430,7 +1473,24 @@ export default function InvoiceForm({
                       />
                     </Field>
                   </div>
+                  {advanceAmount > 0 && (
+                    <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-950">
+                      <input
+                        type="checkbox"
+                        checked={useAdvance}
+                        onChange={(event) => setUseAdvance(event.target.checked)}
+                        className="mt-0.5 h-4 w-4"
+                      />
+                      <span>
+                        <strong>
+                          Use the {formatMoney(advanceAmount)} advance
+                        </strong>{" "}
+                        {customer.name} already paid.
+                      </span>
+                    </label>
+                  )}
                   <Totals
+                    advance={useAdvance ? advanceAmount : 0}
                     totals={totals}
                     error={totalsError}
                     onRetry={reloadTotals}

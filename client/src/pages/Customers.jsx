@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import api from "../services/api";
 import { useAddFromInvoice } from "../lib/invoiceDraft";
 import { usePaged } from "../lib/usePaged";
+import { formatMoney as formatExactMoney } from "../lib/shop";
 import { Pagination } from "../components/ui";
 import { PlanLimit } from "../components/PlanUsage";
 import PendingBills from "../components/PendingBills";
@@ -988,6 +989,17 @@ export default function Customers() {
                         {formatMoney(selectedCustomer.outstanding_balance)}
                       </p>
                     </div>
+
+                    {Number(selectedCustomer.advance_balance) > 0 && (
+                      <div className="col-span-2 rounded-2xl border border-violet-100 bg-violet-50/70 p-4">
+                        <p className="text-xs font-medium text-violet-700">
+                          Advance, for the next bill
+                        </p>
+                        <p className="mt-2 text-base font-bold text-violet-700">
+                          {formatExactMoney(selectedCustomer.advance_balance)}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
 
