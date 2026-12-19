@@ -222,7 +222,8 @@ async function loadTicket(id) {
        JOIN businesses b ON b.id = t.business_id
        LEFT JOIN platform_admins pa ON pa.id = t.assigned_admin_id
        LEFT JOIN users u ON u.id = t.created_by_user_id
-       LEFT JOIN business_subscriptions bs ON bs.business_id = t.business_id
+       LEFT JOIN business_subscriptions bs
+         ON bs.business_id = COALESCE(b.billing_business_id, b.id)
        LEFT JOIN subscription_plans sp ON sp.id = bs.plan_id
       WHERE t.id = ?
       ORDER BY bs.id DESC

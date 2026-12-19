@@ -551,6 +551,9 @@ router.get(
           b.name AS business_name,
           b.account_status,
           b.created_at AS business_registered_at,
+          -- Set for an extra business: the business on the same login that pays.
+          b.billing_business_id,
+          main.name AS main_business_name,
 
           u.id AS owner_id,
           u.name AS owner_name,
@@ -575,6 +578,9 @@ router.get(
           p.currency
 
         FROM businesses b
+
+        LEFT JOIN businesses main
+          ON main.id = b.billing_business_id
 
         LEFT JOIN users u
           ON u.id = (
@@ -611,9 +617,18 @@ router.get(
         });
       }
 
+      // The other businesses covered by this one's plan.
+      const [extraBusinesses] = await pool.execute(
+        `SELECT id, name, account_status
+         FROM businesses
+         WHERE billing_business_id = ?
+         ORDER BY id`,
+        [businessId],
+      );
+
       return res.json({
         success: true,
-        business: businessRows[0],
+        business: { ...businessRows[0], extra_businesses: extraBusinesses },
       });
     } catch (error) {
       console.error("Platform admin customer details error:", error);
