@@ -63,6 +63,15 @@ router.get("/webhook", (req, res) => {
  * the Meta App Secret before acknowledging the event.
  */
 router.post("/webhook", async (req, res) => {
+  console.log("[BALNEX WEBHOOK] POST RECEIVED");
+  console.log("[BALNEX WEBHOOK] Time:", new Date().toISOString());
+  console.log("[BALNEX WEBHOOK] Signature present:",
+    !!req.get("x-hub-signature-256"));
+  console.log("[BALNEX WEBHOOK] Raw body available:",
+    Buffer.isBuffer(req.rawBody));
+  console.log("[BALNEX WEBHOOK] Body object:", req.body?.object);
+
+  // Keep your existing code below this line
   const appSecret = process.env.META_APP_SECRET;
   const signature = req.get("x-hub-signature-256");
 
@@ -81,6 +90,7 @@ router.post("/webhook", async (req, res) => {
   if (!signature || !signature.startsWith("sha256=")) {
     return res.sendStatus(401);
   }
+  console.log("[BALNEX WEBHOOK] Signature verified successfully");
 
   const expectedSignature =
     "sha256=" +

@@ -832,6 +832,7 @@ export default function LandingPage() {
                 ["Features", "#features"],
                 ["How it works", "#how-it-works"],
                 ["Pricing", "#pricing"],
+                ["Privacy policy", "/privacy"],
               ].map(([label, href]) => (
                 <a key={href} href={href} className="text-brand-200 hover:text-white">
                   {label}

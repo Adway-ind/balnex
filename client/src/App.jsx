@@ -33,6 +33,7 @@ import StockIn from "./pages/StockIn";
 import StockOut from "./pages/StockOut";
 import StockAdjustments from "./pages/StockAdjustments";
 import StockHistory from "./pages/StockHistory";
+import PrivacyPolicy from "./pages/PrivacyPolicy";
 
 // Website
 import LandingPage from "./pages/web/LandingPage";
@@ -189,6 +190,7 @@ export default function App() {
         <Route path="/subscription" element={<Subscription />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/support" element={<Support />} />
+        <Route path="/privacy-policy" element={<PrivacyPolicy />} />
       </Route>
 
       {/* 404 - All unknown routes */}
