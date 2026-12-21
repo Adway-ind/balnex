@@ -1,4 +1,3 @@
-
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useEffect, useState } from "react";
 import api from "./services/api";
@@ -43,13 +42,7 @@ function RequireAuth({ children }) {
   const token = localStorage.getItem("balnex_token");
 
   if (!token) {
-    return (
-      <Navigate
-        to="/login"
-        replace
-        state={{ from: location.pathname }}
-      />
-    );
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
 
   return children;
@@ -80,7 +73,7 @@ function RequireFeature({ children, feature }) {
 
         if (active) {
           setAllowed(
-            Boolean(validSubscription) && hasAccess(subscription, feature)
+            Boolean(validSubscription) && hasAccess(subscription, feature),
           );
         }
       } catch (error) {
@@ -99,19 +92,13 @@ function RequireFeature({ children, feature }) {
   }, [feature]);
 
   if (loading) {
-    return (
-      <div className="p-8 text-center">
-        Checking plan permissions...
-      </div>
-    );
+    return <div className="p-8 text-center">Checking plan permissions...</div>;
   }
 
   if (!allowed) {
     return (
       <div className="mx-auto mt-16 max-w-lg rounded-2xl border bg-white p-8 text-center shadow-sm">
-        <h2 className="text-xl font-bold text-slate-900">
-          Upgrade required
-        </h2>
+        <h2 className="text-xl font-bold text-slate-900">Upgrade required</h2>
 
         <p className="mt-2 text-sm text-slate-700">
           This feature is not included in your current subscription plan.
@@ -135,6 +122,7 @@ export default function App() {
     <Routes>
       {/* Public landing page */}
       <Route path="/" element={<LandingPage />} />
+      <Route path="/privacy-policy" element={<PrivacyPolicy />} />
 
       {/* Authentication */}
       <Route path="/login" element={<Login />} />
@@ -190,7 +178,6 @@ export default function App() {
         <Route path="/subscription" element={<Subscription />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/support" element={<Support />} />
-        <Route path="/privacy-policy" element={<PrivacyPolicy />} />
       </Route>
 
       {/* 404 - All unknown routes */}
