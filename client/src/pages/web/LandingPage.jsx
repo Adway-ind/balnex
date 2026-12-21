@@ -23,6 +23,8 @@ import { useFestival } from "../../lib/festival";
 import { BrandMark, buttonClass } from "../../components/ui";
 import Navbar from "./navbar";
 import PricingSection from "./PricingSection";
+import PrivacyPolicy from "./pages/PrivacyPolicy";
+
 
 // Every name and figure on this page is an example, not a real shop's.
 
