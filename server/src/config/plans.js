@@ -1,5 +1,3 @@
-const { isFeatureReleased } = require("./product");
-
 // Plan order: Basic, Pro, Premium. Prices, invoice limits and features are
 // saved in subscription_plans.
 //
@@ -10,18 +8,16 @@ const { isFeatureReleased } = require("./product");
 // features saved in features_json.
 const PLAN_FEATURES = {
   ANALYTICS: "Reports and analytics",
-  WHATSAPP: "WhatsApp payment reminders",
   AUTOMATIC_REMINDERS: "Automated email reminders",
-  AI_CALLS: "AI voice payment reminders",
-  AI_PAY_PER_CALL: "AI pay-per-call",
   COMPANIES: "Company management",
 };
 
 const FEATURE_CODES = Object.keys(PLAN_FEATURES);
-
-// AI calls included each month.
-const AI_CALLS_INCLUDED = 10;
-const AI_CALLS_INCLUDED_WITH_PAY_PER_CALL = 25;
+const RETIRED_FEATURES = new Set([
+  "whatsapppaymentreminders",
+  "aivoicepaymentreminders",
+  "aipaypercall",
+]);
 
 const normalize = (value) =>
   String(value)
@@ -88,34 +84,11 @@ function getShopFeatures(plan, options) {
 const getFeatureCodes = (plan) =>
   FEATURE_CODES.filter((code) => planHasFeature(plan, PLAN_FEATURES[code]));
 
-function getAiCallAllowance(plan) {
-  if (!planHasFeature(plan, PLAN_FEATURES.AI_CALLS)) {
-    return { included: 0, payPerCall: false };
-  }
-
-  const payPerCall = planHasFeature(plan, PLAN_FEATURES.AI_PAY_PER_CALL);
-
-  return {
-    included: payPerCall
-      ? AI_CALLS_INCLUDED_WITH_PAY_PER_CALL
-      : AI_CALLS_INCLUDED,
-    payPerCall,
-  };
-}
-
-// Features to show to shops. WhatsApp is hidden unless its admin switch is
-// known to be on, and AI calls are hidden until released. This only changes
-// what is shown: use planHasFeature to check access.
-function getVisibleFeatures(value, { showWhatsApp = false } = {}) {
-  const features = parsePlanFeatures(value);
-  const hidden = [
-    ...(showWhatsApp ? [] : [PLAN_FEATURES.WHATSAPP]),
-    ...(isFeatureReleased("AI_CALLS")
-      ? []
-      : [PLAN_FEATURES.AI_CALLS, PLAN_FEATURES.AI_PAY_PER_CALL]),
-  ].map(normalize);
-
-  return features.filter((feature) => !hidden.includes(normalize(feature)));
+// Old plans may still contain features that have been retired.
+function getVisibleFeatures(value) {
+  return parsePlanFeatures(value).filter(
+    (feature) => !RETIRED_FEATURES.has(normalize(feature)),
+  );
 }
 
 module.exports = {
@@ -124,6 +97,5 @@ module.exports = {
   getFeatureCodes,
   getShopFeatures,
   planHasFeature,
-  getAiCallAllowance,
   getVisibleFeatures,
 };

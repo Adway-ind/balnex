@@ -520,10 +520,6 @@ export default function Companies() {
         company.whatsapp_consent === true ||
         company.whatsapp_consent === 1 ||
         company.whatsapp_consent === "1",
-      voice_call_consent:
-        company.voice_call_consent === true ||
-        company.voice_call_consent === 1 ||
-        company.voice_call_consent === "1",
     });
     setEditGstVerified(false);
     setEditGstError("");
@@ -622,7 +618,6 @@ export default function Companies() {
       phone,
       email: email || null,
       whatsapp_consent: Boolean(editForm.whatsapp_consent),
-      voice_call_consent: Boolean(editForm.voice_call_consent),
     };
 
     // Avoid forcing a fresh GST verification when only contact details change.

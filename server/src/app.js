@@ -26,12 +26,10 @@ const reportRoutes = require("./routes/reportRoutes");
 const paymentRoutes = require("./routes/paymentRoutes");
 const collectionRoutes = require("./routes/collectionRoutes");
 const analyticsAssistantRoutes = require("./routes/analyticsAssistantRoutes");
-const whatsappRoutes = require("./routes/whatsappRoutes");
 const reminderRoutes = require("./routes/reminderRoutes");
 const emailRoutes = require("./routes/emailRoutes");
 const googleAccountRoutes = require("./routes/googleAccountRoutes");
 const serviceRoutes = require("./routes/serviceRoutes");
-const aiCallRoutes = require("./routes/aiCallRoutes");
 const authRoutes = require("./routes/authRoutes");
 
 const platformAdminAuthRoutes = require("./routes/platformAdminAuthRoutes");
@@ -55,7 +53,6 @@ const supportRoutes = require("./routes/supportRoutes");
 const subscriptionPaymentRoutes = require("./routes/subscriptionPaymentRoutes");
 const siteRoutes = require("./routes/siteRoutes");
 const platformAdminOfferRoutes = require("./routes/platformAdminOfferRoutes");
-const sarvamWebhookRoutes = require("./routes/sarvamWebhookRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const settingsRoutes = require("./routes/settingsRoutes");
 const platformFeatureRoutes = require("./routes/platformFeatureRoutes");
@@ -73,8 +70,6 @@ const {
   businessRegistrationLimiter,
   platformAdminLoginLimiter,
 } = require("./middleware/rateLimiters");
-// Services
-const { sendWhatsAppMessage } = require("./services/whatsappService");
 const {
   createClientIpFromAdminPanel,
   createRequireHttps,
@@ -84,10 +79,6 @@ const {
 
 // Background jobs
 // const { startSubscriptionExpiryJob } = require("./jobs/subscriptionExpiryJob");
-
-// const {
-//   startSarvamWebhookRecoveryJob,
-// } = require("./jobs/sarvamWebhookRecoveryJob");
 
 const app = express();
 // Don't tell visitors which framework the API uses.
@@ -126,7 +117,6 @@ app.use(
   express.json({
     verify: (req, res, buf) => {
       if (
-        req.originalUrl.startsWith("/api/whatsapp/webhook") ||
         req.originalUrl.startsWith("/api/subscriptions/webhook/razorpay")
       ) {
         req.rawBody = Buffer.from(buf);
@@ -241,9 +231,6 @@ app.use("/api/auth", authRoutes);
 // PLATFORM ADMIN AUTHENTICATION
 // =====================================================
 
-// Webhooks
-app.use("/api/webhooks", sarvamWebhookRoutes);
-
 // Platform Admin announcements
 app.use("/api/platform-admin/announcements", platformAdminAnnouncementRoutes);
 
@@ -298,11 +285,6 @@ app.use("/api/platform-admin/security", platformAdminSecurityRoutes);
 
 // =====================================================
 
-// WhatsApp routes must be mounted before the broad /api payment router.
-// The WhatsApp router exposes a public Meta webhook before its requireAuth
-// middleware; mounting it later would let paymentRoutes intercept the request.
-app.use("/api/whatsapp", whatsappRoutes);
-
 app.use("/api/reminders", reminderRoutes);
 
 app.use("/api/payments", collectionRoutes);
@@ -315,51 +297,9 @@ app.use("/api", paymentRoutes);
 // =====================================================
 app.use("/api/email", emailRoutes);
 app.use("/api/services", serviceRoutes);
-app.use("/api/ai-calls", aiCallRoutes);
 
 // Notifications
 app.use("/api/notifications", notificationRoutes);
-
-// =====================================================
-// WHATSAPP TEST ENDPOINT
-// DEVELOPMENT ONLY
-// =====================================================
-
-if (process.env.NODE_ENV !== "production") {
-  app.post("/api/whatsapp/test", async (req, res) => {
-    try {
-      const { phone } = req.body;
-
-      if (!phone) {
-        return res.status(400).json({
-          success: false,
-          message: "Phone number is required",
-        });
-      }
-
-      const result = await sendWhatsAppMessage(
-        phone,
-        "Hello! This is a test message from Balnex.",
-      );
-
-      return res.json({
-        success: true,
-        message: "WhatsApp message request accepted",
-        messageId: result.messages?.[0]?.id,
-      });
-    } catch (error) {
-      console.error(
-        "WhatsApp API error:",
-        error.response?.data || error.message,
-      );
-
-      return res.status(500).json({
-        success: false,
-        message: "Failed to send WhatsApp message",
-      });
-    }
-  });
-}
 
 // =====================================================
 // TEMPORARY BUSINESS NOTIFICATION TEST

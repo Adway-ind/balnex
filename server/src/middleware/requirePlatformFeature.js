@@ -1,33 +1,14 @@
 
 const pool = require("../config/db");
-const { isFeatureReleased } = require("../config/product");
-const { isWhatsAppTestShop } = require("../config/whatsappAccess");
 
 function requirePlatformFeature(featureKey) {
-  const allowedFeatures = ["AI_CALLS", "WHATSAPP", "EMAIL"];
+  const allowedFeatures = ["EMAIL"];
 
   if (!allowedFeatures.includes(featureKey)) {
     throw new Error(`Invalid platform feature: ${featureKey}`);
   }
 
   return async (req, res, next) => {
-    if (!isFeatureReleased(featureKey)) {
-      return res.status(503).json({
-        success: false,
-        code: "PLATFORM_FEATURE_NOT_RELEASED",
-        feature: featureKey,
-        message: "This service is not available yet.",
-      });
-    }
-
-    // This must run after requireAuth, which sets the business ID.
-    if (
-      featureKey === "WHATSAPP" &&
-      isWhatsAppTestShop(req.user?.businessId)
-    ) {
-      return next();
-    }
-
     try {
       const [rows] = await pool.execute(
         `SELECT is_enabled, reason

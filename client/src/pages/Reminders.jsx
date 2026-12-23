@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
 import { usePaymentRecorded } from "../lib/shop";
+import { shareDues } from "../lib/shareInvoice";
 import ReminderHistory from "../components/ReminderHistory";
 import AutomaticReminders from "../components/AutomaticReminders";
 import { LimitNotice } from "../components/PlanUsage";
@@ -18,11 +19,8 @@ import {
   CheckCircle2,
   AlertCircle,
   ShieldCheck,
-  PhoneCall,
   X,
-  Send,
   LoaderCircle,
-  Sparkles,
   Phone,
 } from "lucide-react";
 
@@ -90,19 +88,15 @@ export default function Reminders() {
   const [sendingId, setSendingId] = useState(null);
   const [sendingType, setSendingType] = useState(null);
   const [notice, setNotice] = useState(null);
-  const [selectedReminder, setSelectedReminder] = useState(null);
   // The invoice to send a reminder email for.
   const [emailInvoice, setEmailInvoice] = useState(null);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
-  const [showTemplatePreview, setShowTemplatePreview] = useState(false);
   const navigate = useNavigate();
-  const [aiTrialUsage, setAiTrialUsage] = useState(null);
-  const [aiUsageLoading, setAiUsageLoading] = useState(true);
-  const [aiUsageError, setAiUsageError] = useState("");
+  const [reminderUsage, setReminderUsage] = useState(null);
+  const [reminderUsageLoading, setReminderUsageLoading] = useState(true);
+  const [reminderUsageError, setReminderUsageError] = useState("");
   const [platformFeatures, setPlatformFeatures] = useState(null);
   const [platformFeaturesLoading, setPlatformFeaturesLoading] = useState(true);
-
-  const [aiCallBlockedIds, setAiCallBlockedIds] = useState(() => new Set());
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -130,34 +124,34 @@ export default function Reminders() {
     }
   }, []);
 
-  const fetchAiTrialUsage = useCallback(async () => {
-    setAiUsageLoading(true);
-    setAiUsageError("");
+  const fetchReminderUsage = useCallback(async () => {
+    setReminderUsageLoading(true);
+    setReminderUsageError("");
 
     try {
-      const response = await api.get("/ai-calls/trial-usage");
+      const response = await api.get("/reminders/usage");
       const usage = response.data?.data;
 
       if (!usage || typeof usage !== "object") {
-        throw new Error("Invalid AI usage response.");
+        throw new Error("Invalid reminder usage response.");
       }
 
-      setAiTrialUsage(usage);
+      setReminderUsage(usage);
     } catch (error) {
-      console.error("Unable to load AI usage:", error);
-      setAiTrialUsage(null);
-      setAiUsageError(
+      console.error("Unable to load reminder usage:", error);
+      setReminderUsage(null);
+      setReminderUsageError(
         error.response?.data?.message ||
           "Unable to verify your reminder allowance. Refresh and try again.",
       );
     } finally {
-      setAiUsageLoading(false);
+      setReminderUsageLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchAiTrialUsage();
-  }, [fetchAiTrialUsage]);
+    fetchReminderUsage();
+  }, [fetchReminderUsage]);
 
   const fetchPlatformFeatures = useCallback(async () => {
     try {
@@ -166,8 +160,6 @@ export default function Reminders() {
 
       if (
         !data ||
-        typeof data.AI_CALLS?.is_enabled !== "boolean" ||
-        typeof data.WHATSAPP?.is_enabled !== "boolean" ||
         typeof data.EMAIL?.is_enabled !== "boolean"
       ) {
         throw new Error("Invalid platform feature status response.");
@@ -231,10 +223,10 @@ export default function Reminders() {
   );
 
   const { info: planInfo, reload: reloadPlanUsage } = usePlanUsage();
-  const trialActive = aiTrialUsage?.trial_active === true;
+  const trialActive = reminderUsage?.trial_active === true;
   const subscriptionInactive =
-    aiTrialUsage?.trial_active === false &&
-    aiTrialUsage?.subscription_status !== "ACTIVE";
+    reminderUsage?.trial_active === false &&
+    reminderUsage?.subscription_status !== "ACTIVE";
 
   // Every active plan includes email. Once the new limits are on, they replace
   // the trial's limit of two. If usage can't load, the server decides.
@@ -248,12 +240,9 @@ export default function Reminders() {
     emailLimitReached ||
     (planInfo?.usage.limits_on === false &&
       trialActive &&
-      Number(aiTrialUsage?.email_reminders_used ?? 0) >= 2);
+    Number(reminderUsage?.email_reminders_used ?? 0) >= 2);
 
-  const whatsappPlatformEnabled =
-    platformFeatures?.WHATSAPP?.is_enabled === true;
   const emailPlatformEnabled = platformFeatures?.EMAIL?.is_enabled === true;
-  const aiPlatformEnabled = platformFeatures?.AI_CALLS?.is_enabled === true;
 
   const filteredInvoices = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -284,17 +273,7 @@ export default function Reminders() {
     });
   }, [outstandingInvoices, search, filter]);
 
-  const sendReminder = async (invoice) => {
-    if (!whatsappPlatformEnabled) {
-      setNotice({
-        type: "error",
-        text:
-          platformFeatures?.WHATSAPP?.reason ||
-          "WhatsApp reminders are currently unavailable.",
-      });
-      return;
-    }
-
+  const shareReminder = async (invoice) => {
     const consented =
       Number(invoice.customer?.whatsapp_consent) === 1 ||
       invoice.customer?.whatsapp_consent === true ||
@@ -310,38 +289,26 @@ export default function Reminders() {
 
     const customerName =
       invoice.customer_name || invoice.customer?.name || "Customer";
-    const confirmed = window.confirm(
-      `Send WhatsApp payment reminder to ${customerName}?\n\nInvoice: ${invoice.invoice_number}\nBalance: ${money(invoice.balance)}`,
-    );
-
-    if (!confirmed) return;
+    const phone = invoice.customer_phone || invoice.customer?.phone || "";
 
     setSendingId(invoice.id);
     setSendingType("whatsapp");
     setNotice(null);
-    setSelectedReminder(null);
 
     try {
-      const response = await api.post(`/whatsapp/remind/${invoice.id}`);
-      const result = response.data?.data || {};
-
-      setSelectedReminder(result);
-      setNotice({
-        type: "success",
-        text:
-          response.data?.message ||
-          "WhatsApp accepted the message dispatch request.",
+      const message = await shareDues({
+        customerName,
+        phone,
+        bills: [invoice],
       });
+      if (message) setNotice({ type: "success", text: message });
     } catch (error) {
       setNotice({
         type: "error",
         text:
-          error.response?.data?.message ||
-          "Unable to send WhatsApp reminder. Verify WhatsApp Business configuration.",
+          error.message || "Unable to open WhatsApp sharing.",
       });
     } finally {
-      setHistoryRefreshKey((value) => value + 1);
-      fetchAiTrialUsage();
       setSendingId(null);
       setSendingType(null);
     }
@@ -383,7 +350,7 @@ export default function Reminders() {
       });
       setNotice({
         type: "success",
-        text: response.data?.message || "Email reminder queued successfully.",
+        text: response.data?.message || "Email reminder sent successfully.",
       });
     } catch (error) {
       setNotice({
@@ -393,154 +360,8 @@ export default function Reminders() {
       });
     } finally {
       setHistoryRefreshKey((value) => value + 1);
-      fetchAiTrialUsage();
+      fetchReminderUsage();
       reloadPlanUsage();
-      setSendingId(null);
-      setSendingType(null);
-    }
-  };
-
-  // The server says whether the plan includes WhatsApp.
-  const whatsappUpgradeRequired =
-    subscriptionInactive ||
-    (aiTrialUsage?.trial_active === false &&
-      aiTrialUsage?.whatsapp_included !== true) ||
-    (trialActive && Number(aiTrialUsage?.whatsapp_reminders_used ?? 0) >= 2);
-
-  const aiCallsUsed = Number(aiTrialUsage?.ai_calls_used ?? 0);
-  const aiCallsLimit = Number(aiTrialUsage?.ai_calls_limit ?? 0);
-  const aiCallsRemaining = Number(aiTrialUsage?.ai_calls_remaining ?? 0);
-  const aiCallsPaygUsed = Number(aiTrialUsage?.ai_calls_payg_used ?? 0);
-
-  const aiCallsAvailable = aiTrialUsage?.ai_calls_available === true;
-
-  const callWithAI = async (invoice) => {
-    if (!aiPlatformEnabled) {
-      setNotice({
-        type: "error",
-        text:
-          platformFeatures?.AI_CALLS?.reason ||
-          "AI voice calls are currently unavailable.",
-      });
-      return;
-    }
-
-    const invoiceId = Number(invoice.id);
-    const customerName =
-      invoice.customer_name || invoice.customer?.name || "Customer";
-    const phone = invoice.customer_phone || invoice.customer?.phone || "";
-
-    if (aiUsageLoading || !aiTrialUsage) {
-      setNotice({
-        type: "error",
-        text:
-          aiUsageError ||
-          "AI call allowance could not be verified. Refresh and try again.",
-      });
-      return;
-    }
-
-    if (!aiCallsAvailable) {
-      if (aiTrialUsage.upgrade_required) {
-        navigate("/subscription");
-      } else {
-        setNotice({
-          type: "error",
-          text: "AI calls are currently unavailable on your plan.",
-        });
-      }
-      return;
-    }
-
-    if (aiCallBlockedIds.has(invoiceId)) {
-      setNotice({
-        type: "error",
-        text: "This call request has an unresolved outcome. Check the call log before trying again.",
-      });
-      return;
-    }
-
-    if (!phone) {
-      setNotice({
-        type: "error",
-        text: "Customer phone number is missing.",
-      });
-      return;
-    }
-
-    const confirmed = window.confirm(
-      `Initiate Malayalam AI voice collection call?\n\nCustomer: ${customerName}\nInvoice: ${invoice.invoice_number}\nBalance: ${money(invoice.balance)}`,
-    );
-
-    if (!confirmed) return;
-
-    setSendingId(invoice.id);
-    setSendingType("call");
-    setNotice(null);
-
-    try {
-      const response = await api.post(`/ai-calls/invoice/${invoiceId}`);
-      const attemptId = response.data?.attempt_id;
-
-      if (!response.data?.success || !attemptId) {
-        setAiCallBlockedIds((previous) => {
-          const next = new Set(previous);
-          next.add(invoiceId);
-          return next;
-        });
-
-        setNotice({
-          type: "error",
-          text: "The server response did not confirm the call attempt. Check the call log before retrying.",
-        });
-        await fetchAiTrialUsage();
-        return;
-      }
-
-      setNotice({
-        type: "success",
-        text: `Sarvam accepted the call request. Attempt ID: ${attemptId}`,
-      });
-
-      await fetchAiTrialUsage();
-    } catch (error) {
-      const responseData = error.response?.data;
-      const errorMessage = String(responseData?.message || "");
-      const definiteRejection =
-        responseData?.code === "SARVAM_REQUEST_REJECTED";
-
-      const explicitlyUncertain =
-        /do not retry until the call log has been reconciled|check the call log before retrying|outcome is uncertain/i.test(
-          errorMessage,
-        );
-
-      // A lost browser response may mean the provider accepted the call.
-      // Do not block on every HTTP 500: some backend errors happen before dispatch.
-      const uncertain =
-        !definiteRejection &&
-        (Boolean(responseData?.call_log_id) ||
-          explicitlyUncertain ||
-          !error.response);
-
-      if (uncertain) {
-        setAiCallBlockedIds((previous) => {
-          const next = new Set(previous);
-          next.add(invoiceId);
-          return next;
-        });
-      }
-
-      setNotice({
-        type: "error",
-        text:
-          errorMessage ||
-          (uncertain
-            ? "The call outcome is uncertain. Check the call log before retrying."
-            : "Unable to trigger the AI voice reminder."),
-      });
-
-      await fetchAiTrialUsage();
-    } finally {
       setSendingId(null);
       setSendingType(null);
     }
@@ -555,7 +376,7 @@ export default function Reminders() {
             Payment Reminders
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Send payment reminders to your customers by WhatsApp and email.
+            Share a reminder through WhatsApp or send it by email.
           </p>
         </div>
 
@@ -600,19 +421,19 @@ export default function Reminders() {
         </div>
       )}
 
-      {aiUsageError && (
+      {reminderUsageError && (
         <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
           <AlertCircle size={15} className="shrink-0" />
-          <span>{aiUsageError}</span>
+          <span>{reminderUsageError}</span>
           <button
             type="button"
-            onClick={fetchAiTrialUsage}
-            disabled={aiUsageLoading}
+            onClick={fetchReminderUsage}
+            disabled={reminderUsageLoading}
             className="ml-auto inline-flex shrink-0 items-center gap-1 font-semibold underline disabled:opacity-50"
           >
             <RefreshCw
               size={12}
-              className={aiUsageLoading ? "animate-spin" : ""}
+              className={reminderUsageLoading ? "animate-spin" : ""}
             />
             Retry
           </button>
@@ -647,261 +468,7 @@ export default function Reminders() {
         />
       </div>
 
-      {/* AI Call Usage Card: shown only when AI calls are released */}
-      {aiPlatformEnabled && (
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        {/* Header */}
-        <div className="flex flex-col gap-4 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-              <PhoneCall size={22} />
-            </div>
-
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-bold text-slate-900">
-                  Malayalam AI Voice Calls
-                </h2>
-
-                <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold uppercase tracking-wide text-indigo-700">
-                  {aiTrialUsage?.plan_key || "Plan"}
-                </span>
-              </div>
-
-              <p className="mt-1 text-xs text-slate-500">
-                Automated voice reminders for outstanding invoices
-              </p>
-            </div>
-          </div>
-
-          {!aiUsageLoading && aiTrialUsage && (
-            <span
-              className={`w-fit rounded-full px-3 py-1.5 text-xs font-semibold ${
-                aiCallsAvailable
-                  ? "bg-emerald-50 text-emerald-700"
-                  : "bg-amber-50 text-amber-700"
-              }`}
-            >
-              {aiCallsAvailable ? "Calls Available" : "Limit Reached"}
-            </span>
-          )}
-        </div>
-
-        {/* Usage Content */}
-        <div className="p-5">
-          {aiUsageLoading ? (
-            <div className="flex items-center gap-2 py-5 text-sm text-slate-500">
-              <LoaderCircle size={17} className="animate-spin" />
-              Loading AI usage...
-            </div>
-          ) : !aiTrialUsage ? (
-            <div className="rounded-xl bg-amber-50 p-4 text-sm text-amber-700">
-              {aiUsageError || "Unable to load AI usage information."}
-            </div>
-          ) : (
-            <>
-              {/* Main Usage */}
-              <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                <div>
-                  <div className="flex items-end justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-slate-500">
-                        {aiTrialUsage.trial_active
-                          ? "Trial calls used"
-                          : "Included calls used"}
-                      </p>
-
-                      <p className="mt-1 text-3xl font-bold tracking-tight text-slate-900">
-                        {aiCallsUsed}
-                        <span className="ml-1 text-base font-medium text-slate-400">
-                          / {aiCallsLimit}
-                        </span>
-                      </p>
-                    </div>
-
-                    <p className="text-xs font-semibold text-slate-500">
-                      {aiCallsLimit > 0
-                        ? `${Math.min(
-                            100,
-                            Math.round((aiCallsUsed / aiCallsLimit) * 100),
-                          )}% used`
-                        : "No allowance"}
-                    </p>
-                  </div>
-
-                  {/* Progress Bar */}
-                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className={`h-full rounded-full transition-all duration-500 ${
-                        aiCallsAvailable ? "bg-indigo-600" : "bg-amber-500"
-                      }`}
-                      style={{
-                        width: `${
-                          aiCallsLimit > 0
-                            ? Math.min(100, (aiCallsUsed / aiCallsLimit) * 100)
-                            : 0
-                        }%`,
-                      }}
-                    />
-                  </div>
-
-                  <p className="mt-2 text-xs text-slate-400">
-                    {aiCallsRemaining} calls remaining in this usage period
-                  </p>
-                </div>
-
-                {/* Remaining Calls */}
-                <div className="flex items-center justify-between rounded-xl bg-indigo-50/70 p-4">
-                  <div>
-                    <p className="text-xs font-medium text-indigo-700">
-                      Available Calls
-                    </p>
-                    <p className="mt-1 text-3xl font-bold text-indigo-700">
-                      {aiCallsRemaining}
-                    </p>
-                    <p className="mt-1 text-xs text-indigo-600">Ready to use</p>
-                  </div>
-
-                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-indigo-600">
-                    <PhoneCall size={21} />
-                  </div>
-                </div>
-              </div>
-
-              {/* Additional Usage Stats */}
-              <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                <div className="rounded-xl border border-slate-100 p-3">
-                  <p className="text-xs text-slate-500">PAYG Calls</p>
-                  <p className="mt-1 text-xl font-bold text-slate-900">
-                    {aiCallsPaygUsed}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Additional calls
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-100 p-3">
-                  <p className="text-xs text-slate-500">Total Calls</p>
-                  <p className="mt-1 text-xl font-bold text-slate-900">
-                    {Number(aiTrialUsage.ai_calls_total_used ?? 0)}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400">All usage</p>
-                </div>
-
-                <div className="col-span-2 rounded-xl border border-slate-100 p-3 sm:col-span-1">
-                  <p className="text-xs text-slate-500">PAYG Price</p>
-                  <p className="mt-1 text-xl font-bold text-slate-900">
-                    {aiTrialUsage.ai_calls_payg_price != null
-                      ? `₹${Number(aiTrialUsage.ai_calls_payg_price).toFixed(2)}`
-                      : "—"}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Per additional call
-                  </p>
-                </div>
-              </div>
-
-              {/* Limit Reached / Upgrade */}
-              {!aiCallsAvailable && (
-                <div className="mt-5 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-start gap-3">
-                    <AlertCircle
-                      size={19}
-                      className="mt-0.5 shrink-0 text-amber-600"
-                    />
-
-                    <div>
-                      <p className="text-sm font-semibold text-amber-900">
-                        AI call allowance exhausted
-                      </p>
-                      <p className="mt-1 text-xs leading-relaxed text-amber-700">
-                        {aiTrialUsage.upgrade_required
-                          ? "Upgrade your subscription to continue using AI voice reminders."
-                          : "AI calls are currently unavailable on your plan."}
-                      </p>
-                    </div>
-                  </div>
-
-                  {aiTrialUsage.upgrade_required && (
-                    <button
-                      type="button"
-                      onClick={() => navigate("/subscription")}
-                      className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-amber-700"
-                    >
-                      <Sparkles size={14} />
-                      Upgrade Plan
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {aiUsageError && (
-                <p className="mt-3 text-xs text-amber-700">{aiUsageError}</p>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-      )}
-
       <AutomaticReminders customers={customers} />
-
-      {/* WhatsApp Template Informational Card */}
-      <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-600/20">
-              <MessageCircle size={20} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-slate-900">
-                  Approved WhatsApp Payment Reminder Template
-                </h2>
-                <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">
-                  Meta Approved
-                </span>
-              </div>
-              <p className="mt-1 text-xs text-slate-500">
-                Dispatches your certified template using dynamic placeholders.
-                Reminders require explicit opt-in consent.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowTemplatePreview((prev) => !prev)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-          >
-            {showTemplatePreview ? "Hide Preview" : "View Template"}
-          </button>
-        </div>
-
-        {showTemplatePreview && (
-          <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/70 p-4 text-xs leading-6 text-slate-700">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">
-              Sample Output
-            </p>
-            <p>
-              Hello{" "}
-              <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-bold text-indigo-700">
-                {"{{1}}"} Customer Name
-              </span>
-              , This is a friendly reminder that invoice{" "}
-              <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-bold text-indigo-700">
-                {"{{2}}"} INV-XXXX
-              </span>{" "}
-              has an outstanding balance of{" "}
-              <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-bold text-indigo-700">
-                {"{{3}}"} ₹XX,XXX
-              </span>
-              . Kindly clear the pending amount at your earliest convenience.
-              Thank you, Balnex.
-            </p>
-          </div>
-        )}
-      </div>
 
       {/* Main Outstanding Invoices Table */}
       <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
@@ -1072,54 +639,26 @@ export default function Reminders() {
                           {/* WhatsApp */}
                           <button
                             type="button"
-                            onClick={() => {
-                              if (whatsappUpgradeRequired) {
-                                navigate("/subscription");
-                                return;
-                              }
-
-                              sendReminder(inv);
-                            }}
-                            disabled={
-                              platformFeaturesLoading ||
-                              !whatsappPlatformEnabled ||
-                              !consented ||
-                              isBusy
-                            }
+                            onClick={() => shareReminder(inv)}
+                            disabled={!consented || !phone || isBusy}
                             title={
-                              !whatsappPlatformEnabled
-                                ? platformFeaturesLoading
-                                  ? "Checking platform availability..."
-                                  : platformFeatures?.WHATSAPP?.reason ||
-                                    "WhatsApp reminders are disabled by the platform administrator"
-                                : !consented
-                                  ? "Requires WhatsApp consent"
-                                  : whatsappUpgradeRequired
-                                    ? "Upgrade your plan to send more WhatsApp reminders"
-                                    : "Send Meta approved WhatsApp template"
+                              !consented
+                                ? "Requires WhatsApp consent"
+                                : !phone
+                                  ? "No customer phone number set"
+                                  : "Review the prepared message in WhatsApp before sending"
                             }
-                            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold shadow-2xs transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                              !whatsappPlatformEnabled
-                                ? "border-slate-200 bg-slate-100 text-slate-400"
-                                : whatsappUpgradeRequired
-                                  ? "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
-                                  : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                            }`}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 shadow-2xs transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             {isBusy && sendingType === "whatsapp" ? (
                               <LoaderCircle
                                 size={13}
                                 className="animate-spin"
                               />
-                            ) : whatsappUpgradeRequired ? (
-                              <LockKeyhole size={13} />
                             ) : (
                               <MessageCircle size={13} />
                             )}
-
-                            <span>
-                              {whatsappUpgradeRequired ? "Upgrade" : "WhatsApp"}
-                            </span>
+                            <span>WhatsApp</span>
                           </button>
 
                           {/* Email */}
@@ -1181,107 +720,6 @@ export default function Reminders() {
                             </span>
                           </button>
 
-                          {/* AI Voice Call: shown only when released */}
-                          {aiPlatformEnabled && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (aiTrialUsage?.upgrade_required) {
-                                navigate("/subscription");
-                                return;
-                              }
-
-                              callWithAI(inv);
-                            }}
-                            disabled={
-                              platformFeaturesLoading ||
-                              !aiPlatformEnabled ||
-                              isBusy ||
-                              aiUsageLoading ||
-                              !aiTrialUsage ||
-                              !aiCallsAvailable ||
-                              aiCallBlockedIds.has(Number(inv.id))
-                            }
-                            title={
-                              !aiPlatformEnabled
-                                ? platformFeaturesLoading
-                                  ? "Checking platform availability..."
-                                  : platformFeatures?.AI_CALLS?.reason ||
-                                    "AI voice calls are disabled by the platform administrator"
-                                : aiUsageLoading
-                                  ? "Checking AI call allowance..."
-                                  : !aiTrialUsage
-                                    ? aiUsageError ||
-                                      "AI usage could not be verified"
-                                    : aiTrialUsage.upgrade_required
-                                      ? "AI call allowance exhausted. Upgrade your plan."
-                                      : !aiCallsAvailable
-                                        ? "AI calls are unavailable on your current plan."
-                                        : aiCallBlockedIds.has(Number(inv.id))
-                                          ? "Call outcome unresolved. Check the call log before retrying."
-                                          : "Start automated Malayalam voice reminder"
-                            }
-                            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                              !aiPlatformEnabled
-                                ? "border-slate-200 bg-slate-100 text-slate-400"
-                                : aiTrialUsage?.upgrade_required
-                                  ? "border-amber-200 bg-amber-50 text-amber-800"
-                                  : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-                            }`}
-                          >
-                            {!aiPlatformEnabled ? (
-                              <>
-                                <LockKeyhole size={13} />
-                                <span>
-                                  {platformFeaturesLoading
-                                    ? "Checking..."
-                                    : "Disabled"}
-                                </span>
-                              </>
-                            ) : aiUsageLoading ? (
-                              <>
-                                <LoaderCircle
-                                  size={13}
-                                  className="animate-spin"
-                                />
-                                <span>Checking...</span>
-                              </>
-                            ) : aiCallBlockedIds.has(Number(inv.id)) ? (
-                              <>
-                                <AlertCircle size={13} />
-                                <span>Check Log</span>
-                              </>
-                            ) : !aiTrialUsage ? (
-                              <>
-                                <AlertCircle size={13} />
-                                <span>Unavailable</span>
-                              </>
-                            ) : aiTrialUsage.upgrade_required ? (
-                              <>
-                                <Sparkles size={13} />
-                                <span>Upgrade</span>
-                              </>
-                            ) : !aiCallsAvailable ? (
-                              <>
-                                <AlertCircle size={13} />
-                                <span>Unavailable</span>
-                              </>
-                            ) : isBusy && sendingType === "call" ? (
-                              <>
-                                <LoaderCircle
-                                  size={13}
-                                  className="animate-spin"
-                                />
-                                <span>Calling...</span>
-                              </>
-                            ) : (
-                              <>
-                                <PhoneCall size={13} />
-                                <span>AI Call</span>
-                              </>
-                            )}
-                          </button>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -1299,60 +737,6 @@ export default function Reminders() {
           </div>
         )}
       </section>
-
-      {/* Dispatch Response Details */}
-      {selectedReminder && (
-        <div className="rounded-2xl border border-indigo-100 bg-indigo-50/50 p-5">
-          <div className="flex items-start justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="rounded-xl bg-indigo-600 p-2 text-white">
-                <Send size={15} />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  Last WhatsApp Dispatch Details
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Transaction ID: {selectedReminder.log_id || "Acknowledged"}
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => setSelectedReminder(null)}
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-200/50"
-            >
-              <X size={16} />
-            </button>
-          </div>
-
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
-            <div className="rounded-xl border border-slate-200/80 bg-white p-3">
-              <span className="text-slate-400">Recipient</span>
-              <p className="font-semibold text-slate-800 mt-0.5">
-                {selectedReminder.customer_name}
-              </p>
-            </div>
-            <div className="rounded-xl border border-slate-200/80 bg-white p-3">
-              <span className="text-slate-400">Invoice</span>
-              <p className="font-semibold text-slate-800 mt-0.5">
-                {selectedReminder.invoice_number}
-              </p>
-            </div>
-            <div className="rounded-xl border border-slate-200/80 bg-white p-3">
-              <span className="text-slate-400">Reported Balance</span>
-              <p className="font-bold text-amber-600 mt-0.5">
-                {money(selectedReminder.outstanding_balance)}
-              </p>
-            </div>
-            <div className="rounded-xl border border-slate-200/80 bg-white p-3">
-              <span className="text-slate-400">Network State</span>
-              <p className="font-semibold text-emerald-700 mt-0.5">
-                {selectedReminder.status || "SENT"}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
 
       {emailInvoice && (
         <SendOptions

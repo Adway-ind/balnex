@@ -4,9 +4,6 @@ const {
   isMissingMigration,
 } = require("../services/automaticReminderService");
 const { sendEmailReminder } = require("../services/emailReminderService");
-const {
-  sendWhatsAppReminder,
-} = require("../services/whatsappReminderService");
 
 let isRunning = false;
 let warnedAboutMigration = false;
@@ -20,7 +17,7 @@ async function runAutomaticReminders() {
 
   try {
     const summary = await sendDueReminders({
-      senders: { EMAIL: sendEmailReminder, WHATSAPP: sendWhatsAppReminder },
+      senders: { EMAIL: sendEmailReminder },
     });
 
     if (summary.sent || summary.notSent) {

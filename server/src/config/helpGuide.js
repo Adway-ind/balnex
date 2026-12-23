@@ -36,12 +36,11 @@ DAILY COLLECTIONS AND CUSTOMER DUES
 
 REMINDERS
 - To send an email reminder: open Reminders, find the unpaid invoice, then select Email. The customer needs a saved email address.
+- To share a reminder on WhatsApp: select WhatsApp beside an unpaid invoice. Balnex prepares the share; review and send it yourself. The customer must have given permission.
 - The same invoice cannot be sent another reminder by the same method for 5 minutes, unless the first one clearly failed.
 - "Sent" means the mail server accepted the email. It does not confirm that it was delivered. "Not confirmed" means it may have been sent, so check with the customer before sending another.
-- Automatic reminders are set up on the Reminders page. They are off until the shop turns them on. They are included in plans above Basic, and can also be tried during a free trial. They are sent between 10 a.m. and 6 p.m. India time, and can be turned off for individual customers.
-- During a trial, there is a limit of two reminders for each available method. Manual and automatic reminders share this limit.
-- WhatsApp may not be available. To check, open Settings > WhatsApp Integration.
-- AI phone calls are not available.
+- Automatic email reminders are set up on the Reminders page. They are off until the shop turns them on. They are included in plans above Basic, and can also be tried during a free trial. They are sent between 10 a.m. and 6 p.m. India time, and can be turned off for individual customers.
+- During a trial, manual and automatic email reminders share a limit of two.
 
 STOCK
 - Products are added from Stock > Products. Use Stock In to add stock and Stock Out to remove it.
@@ -55,7 +54,7 @@ PLANS
 - If a plan payment was taken but the plan has not changed, do not pay again. Wait a minute, select Refresh on the Subscription page, then contact Balnex Support if it still has not changed.
 
 SETTINGS
-- Business, Account, Invoices, Tax, Payments, WhatsApp Integration, Notifications and Security.
+- Business, Account, Invoices, Tax, Payments, Notifications and Security.
 - Passwords are changed under Security. If someone cannot sign in, they should select Forgot password? on the sign-in page.
 `.trim();
 

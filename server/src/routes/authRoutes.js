@@ -787,6 +787,7 @@ router.post("/request-security-verification", async (req, res) => {
     await connection.commit();
 
     const verificationUrl = `${getBusinessAppUrl()}/verify-security?token=${encodeURIComponent(token)}`;
+    const mobileVerificationUrl = `balnexmobile://verify-security?token=${encodeURIComponent(token)}`;
 
     try {
       await sendNotificationEmail({
@@ -798,6 +799,9 @@ Your Balnex account requires security verification.
 
 Open this link to restore access:
 ${verificationUrl}
+
+To verify in the Balnex mobile app:
+${mobileVerificationUrl}
 
 This link expires in 10 minutes and can only be used once.
 
@@ -825,6 +829,9 @@ Balnex Support Team`,
                  style="display:inline-block;padding:12px 22px;background:#4f46e5;color:white;text-decoration:none;border-radius:8px">
                 Verify Account
               </a>
+            </p>
+            <p>
+              <a href="${mobileVerificationUrl}">Verify in the Balnex mobile app</a>
             </p>
             <p>This link expires in 10 minutes and can only be used once.</p>
             <p>If you did not request this, ignore this email.</p>
@@ -1054,12 +1061,14 @@ router.post("/forgot-password", async (req, res) => {
     await connection.commit();
 
     const resetUrl = getPasswordResetUrl(resetToken);
+    const mobileResetUrl = `balnexmobile://reset-password?token=${encodeURIComponent(resetToken)}`;
 
     try {
       await sendPasswordResetEmail({
         to: user.email,
         name: user.name,
         resetUrl,
+        mobileUrl: mobileResetUrl,
       });
     } catch (emailError) {
       await pool.execute(

@@ -8,7 +8,6 @@ const proxyquire = require("proxyquire").noCallThru();
 const ON = {
   is_enabled: 1,
   email_enabled: 1,
-  whatsapp_enabled: 0,
   days_before: 3,
   on_due_date: 1,
   days_after: 7,
@@ -17,10 +16,7 @@ const ON = {
 // 11:30 a.m. in India.
 const DAYTIME = new Date("2026-12-10T06:00:00Z");
 
-const PRO_FEATURES = JSON.stringify([
-  "Automated email reminders",
-  "WhatsApp payment reminders",
-]);
+const PRO_FEATURES = JSON.stringify(["Automated email reminders"]);
 
 function load({
   shops = [],
@@ -37,11 +33,7 @@ function load({
     execute: async (sql, params) => {
       queries.push({ sql, params });
       if (sql.includes("FROM platform_feature_controls")) {
-        return [
-          (features || ["EMAIL", "WHATSAPP"]).map((feature_key) => ({
-            feature_key,
-          })),
-        ];
+        return [(features || ["EMAIL"]).map((feature_key) => ({ feature_key }))];
       }
       if (sql.includes("FROM automatic_reminder_settings")) return [shops];
       if (sql.includes("FROM invoices")) {
@@ -142,7 +134,7 @@ test("a long run stops when sending hours end", async () => {
   assert.equal(calls.length, 1);
 });
 
-test("only chosen and available channels are used", async () => {
+test("automatic reminders use email only", async () => {
   const run = async (shop, features) => {
     const { service } = load({
       shops: [{ business_id: 7, ...ON, ...shop }],
@@ -163,13 +155,13 @@ test("only chosen and available channels are used", async () => {
     },
   ]);
 
-  const both = await run({ whatsapp_enabled: 1 });
+  const withLegacyWhatsAppSetting = await run({ whatsapp_enabled: 1 });
   assert.deepEqual(
-    both.map((call) => call.channel),
-    ["EMAIL", "WHATSAPP"],
+    withLegacyWhatsAppSetting.map((call) => call.channel),
+    ["EMAIL"],
   );
 
-  // The platform admin has turned email off.
+  // WhatsApp being enabled cannot substitute for email.
   assert.deepEqual(await run({}, ["WHATSAPP"]), []);
 });
 
@@ -199,7 +191,7 @@ test("a plan problem stops only that shop", async () => {
   assert.deepEqual(summary, { sent: 2, notSent: 1 });
 });
 
-test("repeated provider failures pause only that channel", async () => {
+test("email failures pause the email sender", async () => {
   const { service } = load({
     shops: [
       { business_id: 7, ...ON, whatsapp_enabled: 1 },
@@ -218,7 +210,7 @@ test("repeated provider failures pause only that channel", async () => {
   const count = (channel) =>
     calls.filter((call) => call.channel === channel).length;
   assert.equal(count("EMAIL"), 3);
-  assert.equal(count("WHATSAPP"), 5);
+  assert.equal(count("WHATSAPP"), 0);
 });
 
 test("one shop cannot send more than 50 per channel in a run", async () => {
@@ -238,7 +230,6 @@ test("invalid settings are rejected", async () => {
   const valid = {
     is_enabled: true,
     email_enabled: true,
-    whatsapp_enabled: false,
     days_before: 3,
     on_due_date: true,
     days_after: null,
@@ -281,7 +272,6 @@ test("only a suitable plan or trial can turn automatic reminders on", async () =
       input: {
         is_enabled: true,
         email_enabled: true,
-        whatsapp_enabled: false,
         days_before: 3,
         on_due_date: true,
         days_after: 7,
@@ -299,10 +289,6 @@ test("only a suitable plan or trial can turn automatic reminders on", async () =
   await assert.rejects(save(plan(basic)), {
     code: "AUTOMATIC_REMINDERS_UPGRADE_REQUIRED",
   });
-  await assert.rejects(
-    save(plan(["Automated email reminders"]), { whatsapp_enabled: true }),
-    { code: "WHATSAPP_UPGRADE_REQUIRED" },
-  );
   await assert.rejects(save(null), { code: "SUBSCRIPTION_INACTIVE" });
   await assert.rejects(save(plan(basic, { subscription_valid: 0 })), {
     code: "SUBSCRIPTION_INACTIVE",

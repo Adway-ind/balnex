@@ -8,7 +8,7 @@ const {
 
 const router = express.Router();
 
-const ALLOWED_FEATURES = ["AI_CALLS", "WHATSAPP", "EMAIL"];
+const ALLOWED_FEATURES = ["EMAIL"];
 
 router.use(requirePlatformAdmin);
 router.use(requireSuperAdmin);
@@ -19,6 +19,7 @@ router.get("/", async (req, res) => {
     const [rows] = await pool.execute(
       `SELECT feature_key, is_enabled, reason, updated_by, updated_at
        FROM platform_feature_controls
+       WHERE feature_key = 'EMAIL'
        ORDER BY feature_key ASC`,
     );
 

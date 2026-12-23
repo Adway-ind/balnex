@@ -148,7 +148,6 @@ export default function Customers() {
     state_name: "",
     gst_verification_status: "NOT_VERIFIED",
     whatsapp_consent: false,
-    voice_call_consent: false,
   });
 
   const [gstLookupLoading, setGstLookupLoading] = useState(false);
@@ -268,7 +267,6 @@ export default function Customers() {
       state_name: "",
       gst_verification_status: "NOT_VERIFIED",
       whatsapp_consent: false,
-      voice_call_consent: false,
     });
 
     setGstLookupStatus(null);
@@ -308,11 +306,6 @@ export default function Customers() {
         customer.whatsapp_consent === true ||
         customer.whatsapp_consent === 1 ||
         customer.whatsapp_consent === "1",
-
-      voice_call_consent:
-        customer.voice_call_consent === true ||
-        customer.voice_call_consent === 1 ||
-        customer.voice_call_consent === "1",
 
       gstin: customer.gstin || "",
       legal_name: customer.gst_legal_name || "",
@@ -536,7 +529,6 @@ export default function Customers() {
       state_name: form.state_name || null,
 
       whatsapp_consent: form.whatsapp_consent,
-      voice_call_consent: form.voice_call_consent,
     };
 
     setSaving(true);
@@ -752,7 +744,7 @@ export default function Customers() {
 
                   <th className="px-4 py-3.5">Outstanding</th>
 
-                  <th className="px-4 py-3.5">Channels</th>
+                  <th className="px-4 py-3.5">WhatsApp sharing</th>
 
                   <th className="py-3.5 pl-4 pr-6 text-right">Actions</th>
                 </tr>
@@ -766,11 +758,6 @@ export default function Customers() {
                     customer.whatsapp_consent === true ||
                     customer.whatsapp_consent === 1 ||
                     customer.whatsapp_consent === "1";
-
-                  const hasCall =
-                    customer.voice_call_consent === true ||
-                    customer.voice_call_consent === 1 ||
-                    customer.voice_call_consent === "1";
 
                   return (
                     <tr
@@ -854,7 +841,9 @@ export default function Customers() {
                         <div className="flex items-center gap-1.5">
                           <span
                             title={
-                              hasWa ? "WhatsApp Enabled" : "No WhatsApp Consent"
+                              hasWa
+                                ? "WhatsApp sharing enabled"
+                                : "No WhatsApp sharing consent"
                             }
                             className={`flex h-6 w-6 items-center justify-center rounded-md ${
                               hasWa
@@ -865,20 +854,6 @@ export default function Customers() {
                             <MessageCircle size={13} />
                           </span>
 
-                          <span
-                            title={
-                              hasCall
-                                ? "AI Voice Enabled"
-                                : "No Voice Call Consent"
-                            }
-                            className={`flex h-6 w-6 items-center justify-center rounded-md ${
-                              hasCall
-                                ? "bg-indigo-50 text-indigo-600 ring-1 ring-indigo-600/20"
-                                : "bg-slate-100 text-slate-400"
-                            }`}
-                          >
-                            <Phone size={13} />
-                          </span>
                         </div>
                       </td>
 
@@ -1155,7 +1130,7 @@ export default function Customers() {
                     <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3">
                       <span className="flex items-center gap-2 text-xs font-medium text-slate-700">
                         <MessageCircle size={16} className="text-emerald-600" />
-                        WhatsApp Broadcast
+                        WhatsApp sharing
                       </span>
 
                       <span
@@ -1166,25 +1141,6 @@ export default function Customers() {
                         }`}
                       >
                         {selectedCustomer.whatsapp_consent
-                          ? "Active"
-                          : "Disabled"}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3">
-                      <span className="flex items-center gap-2 text-xs font-medium text-slate-700">
-                        <Phone size={16} className="text-indigo-600" />
-                        Voice Reminders
-                      </span>
-
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-xs font-bold ${
-                          Number(selectedCustomer.voice_call_consent) === 1
-                            ? "bg-indigo-100 text-indigo-800"
-                            : "bg-slate-200 text-slate-600"
-                        }`}
-                      >
-                        {Number(selectedCustomer.voice_call_consent) === 1
                           ? "Active"
                           : "Disabled"}
                       </span>
@@ -1540,20 +1496,10 @@ export default function Customers() {
                 <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200/80 bg-slate-50/40 px-4">
                   <div className="py-3">
                     <ToggleRow
-                      label="WhatsApp Reminders"
-                      description="Opt-in to automated statement links and payment alerts"
+                      label="WhatsApp sharing"
+                      description="Allow payment reminders to be prepared for manual sharing."
                       name="whatsapp_consent"
                       checked={form.whatsapp_consent}
-                      onChange={updateForm}
-                    />
-                  </div>
-
-                  <div className="py-3">
-                    <ToggleRow
-                      label="AI Voice Reminders"
-                      description="Enable dynamic voice notification followups"
-                      name="voice_call_consent"
-                      checked={form.voice_call_consent}
                       onChange={updateForm}
                     />
                   </div>

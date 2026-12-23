@@ -143,7 +143,7 @@ async function sendNotificationEmail({ to, subject, text, html }) {
   return result;
 }
 
-async function sendPasswordResetEmail({ to, name, resetUrl }) {
+async function sendPasswordResetEmail({ to, name, resetUrl, mobileUrl }) {
   if (!to || !resetUrl) {
     throw new Error("Missing password reset email fields.");
   }
@@ -171,6 +171,9 @@ Use this link to create a new password:
 
 ${resetUrl}
 
+To reset your password in the Balnex mobile app:
+${mobileUrl || "Open the reset link above and choose the mobile app option."}
+
 This link expires in 15 minutes and can only be used once.
 
 If you did not request this, you can ignore this email.
@@ -188,6 +191,11 @@ Balnex Support Team`,
             Reset Password
           </a>
         </p>
+        ${
+          mobileUrl
+            ? `<p><a href="${mobileUrl}">Reset password in the Balnex mobile app</a></p>`
+            : ""
+        }
         <p>This link expires in 15 minutes and can only be used once.</p>
         <p>If you did not request this, you can ignore this email.</p>
         <p>Balnex Support Team</p>

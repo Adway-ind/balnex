@@ -10,33 +10,6 @@ const AUTOMATIC_GAP_HOURS = 12;
 // A send that is still PENDING after this long was interrupted.
 const STALE_PENDING_MINUTES = 10;
 
-const CALLBACK_PREFIX = "balnex-reminder:";
-
-// Updates can arrive late or out of order, so each one may only move a
-// reminder forward from these statuses.
-const WHATSAPP_UPDATES = {
-  sent: {
-    status: "SENT",
-    from: ["PENDING", "UNCERTAIN"],
-    column: "sent_at",
-  },
-  delivered: {
-    status: "DELIVERED",
-    from: ["PENDING", "UNCERTAIN", "SENT"],
-    column: "delivered_at",
-  },
-  read: {
-    status: "READ",
-    from: ["PENDING", "UNCERTAIN", "SENT", "DELIVERED"],
-    column: "read_at",
-  },
-  failed: {
-    status: "FAILED",
-    from: ["PENDING", "UNCERTAIN", "SENT"],
-    column: "failed_at",
-  },
-};
-
 // `expose` marks messages that are safe to show to the user.
 function reminderError(status, code, message) {
   return Object.assign(new Error(message), { status, code, expose: true });
@@ -124,7 +97,6 @@ async function startReminder({
     }
 
     if (schedule) {
-      const column = channel === "EMAIL" ? "email_enabled" : "whatsapp_enabled";
       const [allowed] = await connection.execute(
         `SELECT 1
            FROM automatic_reminder_settings s
@@ -133,7 +105,7 @@ async function startReminder({
             AND b.account_status = 'ACTIVE'
           WHERE s.business_id = ?
             AND s.is_enabled = 1
-            AND s.${column} = 1
+            AND s.email_enabled = 1
             AND NOT EXISTS (
               SELECT 1
                 FROM automatic_reminder_opt_outs o
@@ -277,92 +249,6 @@ async function finishReminder(
   }
 }
 
-// Meta returns this value with each delivery update for the message.
-function createCallbackData(reminderId) {
-  return `${CALLBACK_PREFIX}${reminderId}`;
-}
-
-function readCallbackData(value) {
-  if (typeof value !== "string" || !value.startsWith(CALLBACK_PREFIX)) {
-    return null;
-  }
-
-  const id = value.slice(CALLBACK_PREFIX.length);
-
-  return /^[1-9]\d{0,18}$/.test(id) ? id : null;
-}
-
-/**
- * Apply delivery updates from a WhatsApp webhook whose signature has already
- * been verified. Repeating the same webhook is safe.
- */
-async function applyWhatsAppStatuses(body) {
-  let updated = 0;
-
-  for (const entry of body?.entry || []) {
-    for (const change of entry?.changes || []) {
-      const value = change?.value || {};
-      const accountId = value.metadata?.phone_number_id;
-
-      if (!accountId || !Array.isArray(value.statuses)) continue;
-
-      for (const item of value.statuses) {
-        const update = Object.hasOwn(WHATSAPP_UPDATES, item?.status)
-          ? WHATSAPP_UPDATES[item.status]
-          : null;
-
-        if (!update || typeof item.id !== "string" || !item.id) continue;
-
-        const seconds = Number(item.timestamp);
-        const timestamp =
-          Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null;
-
-        const details = item.errors?.[0];
-        const failure =
-          update.status === "FAILED"
-            ? String(
-                details?.error_data?.details ||
-                  details?.title ||
-                  "WhatsApp could not deliver this message.",
-              ).slice(0, 500)
-            : null;
-
-        // Match Meta's message ID. If it is not saved yet, use our own ID.
-        // Either way, the same WhatsApp number must have sent the message.
-        const [result] = await pool.execute(
-          `UPDATE payment_reminders
-              SET status = ?,
-                  ${update.column} =
-                    COALESCE(FROM_UNIXTIME(?), CURRENT_TIMESTAMP),
-                  error_message = ?,
-                  provider_message_id = COALESCE(provider_message_id, ?)
-            WHERE channel = 'WHATSAPP'
-              AND provider_account_id = ?
-              AND (
-                provider_message_id = ?
-                OR (provider_message_id IS NULL AND id = ?)
-              )
-              AND status IN (${update.from.map(() => "?").join(", ")})`,
-          [
-            update.status,
-            timestamp,
-            failure,
-            item.id,
-            String(accountId),
-            item.id,
-            readCallbackData(item.biz_opaque_callback_data),
-            ...update.from,
-          ],
-        );
-
-        updated += result.affectedRows;
-      }
-    }
-  }
-
-  return updated;
-}
-
 async function listReminders({ businessId, channel = null, page, limit }) {
   // page and limit are checked here because they are placed in the SQL.
   if (
@@ -418,7 +304,5 @@ module.exports = {
   AUTOMATIC_GAP_HOURS,
   startReminder,
   finishReminder,
-  createCallbackData,
-  applyWhatsAppStatuses,
   listReminders,
 };

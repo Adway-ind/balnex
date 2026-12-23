@@ -42,8 +42,13 @@ function RequireAuth({ children }) {
   const token = localStorage.getItem("balnex_token");
 
   if (!token) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
-  }
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: `${location.pathname}${location.search}` }}
+      />
+    );
 
   return children;
 }

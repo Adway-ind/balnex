@@ -234,6 +234,15 @@ export default function ResetPassword() {
                     </div>
                   </div>
 
+                  {validToken && (
+                    <a
+                      href={`balnexmobile://reset-password?token=${encodeURIComponent(token)}`}
+                      className="flex w-full items-center justify-center rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                    >
+                      Continue in the Balnex mobile app
+                    </a>
+                  )}
+
                   <button
                     type="submit"
                     disabled={loading || !validToken}

@@ -1004,8 +1004,6 @@ router.get("/", requireCompanyFeatureForQuery, async (req, res) => {
 
          c.whatsapp_consent,
 
-         c.voice_call_consent,
-
          c.customer_type,
 
          c.created_at,
@@ -1127,8 +1125,6 @@ router.post(
         state_name = null,
 
         whatsapp_consent = false,
-
-        voice_call_consent = false,
       } = req.body;
 
       // Required fields
@@ -1159,13 +1155,12 @@ router.post(
       // Consent validation
 
       if (
-        typeof whatsapp_consent !== "boolean" ||
-        typeof voice_call_consent !== "boolean"
+        typeof whatsapp_consent !== "boolean"
       ) {
         return res.status(400).json({
           success: false,
 
-          message: "Consent fields must be true or false.",
+          message: "WhatsApp consent must be true or false.",
         });
       }
 
@@ -1370,10 +1365,8 @@ router.post(
           customer_type
         ) VALUES (
   ?, ?, ?, ?, ?, ?, ?, ?, ?,
-
   ?, ?, ?,
-
-  ?, ?, ?, ?, ?
+  ?, ?, ?, 0, ?
 
 )`,
 
@@ -1406,8 +1399,6 @@ router.post(
 
           whatsapp_consent ? 1 : 0,
 
-          voice_call_consent ? 1 : 0,
-
           customer_type,
         ],
       );
@@ -1439,8 +1430,6 @@ router.post(
           state_name: state.state_name,
 
           whatsapp_consent,
-
-          voice_call_consent,
 
           customer_type,
         },
@@ -1530,8 +1519,6 @@ router.put(
 
         whatsapp_consent = false,
 
-        voice_call_consent = false,
-
         state_code,
 
         state_name,
@@ -1551,13 +1538,12 @@ router.put(
       }
 
       if (
-        typeof whatsapp_consent !== "boolean" ||
-        typeof voice_call_consent !== "boolean"
+        typeof whatsapp_consent !== "boolean"
       ) {
         return res.status(400).json({
           success: false,
 
-          message: "Consent fields must be true or false.",
+          message: "WhatsApp consent must be true or false.",
         });
       }
 
@@ -1686,9 +1672,7 @@ router.put(
 
              gst_verification_provider = CASE WHEN ? = 1 THEN ? ELSE gst_verification_provider END,
 
-             whatsapp_consent = ?,
-
-             voice_call_consent = ?
+             whatsapp_consent = ?
 
          WHERE id = ?
 
@@ -1745,8 +1729,6 @@ router.put(
             : null,
           whatsapp_consent ? 1 : 0,
 
-          voice_call_consent ? 1 : 0,
-
           customerId,
 
           req.user.businessId,
@@ -1802,7 +1784,6 @@ router.put(
           state_code,
           state_name,
           whatsapp_consent,
-          voice_call_consent,
           customer_type
          FROM customers
 

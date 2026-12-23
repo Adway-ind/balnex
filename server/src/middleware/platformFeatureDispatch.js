@@ -1,8 +1,6 @@
 const pool = require("../config/db");
-const { isFeatureReleased } = require("../config/product");
-const { isWhatsAppTestShop } = require("../config/whatsappAccess");
 
-const ALLOWED_FEATURES = ["AI_CALLS", "WHATSAPP", "EMAIL"];
+const ALLOWED_FEATURES = ["EMAIL"];
 
 async function acquirePlatformFeatureDispatch(
   featureKey,
@@ -10,18 +8,6 @@ async function acquirePlatformFeatureDispatch(
 ) {
   if (!ALLOWED_FEATURES.includes(featureKey)) {
     throw new Error(`Invalid platform feature: ${featureKey}`);
-  }
-
-  if (!isFeatureReleased(featureKey)) {
-    throw Object.assign(new Error("This service is not available yet."), {
-      status: 503,
-      code: "PLATFORM_FEATURE_NOT_RELEASED",
-    });
-  }
-
-  // Test shops do not use the platform switch, so there is nothing to lock.
-  if (featureKey === "WHATSAPP" && isWhatsAppTestShop(businessId)) {
-    return async () => {};
   }
 
   const connection = await pool.getConnection();

@@ -1,6 +1,4 @@
 const pool = require("../config/db");
-const { isFeatureReleased } = require("../config/product");
-const { isWhatsAppTestShop } = require("../config/whatsappAccess");
 const { PLAN_FEATURES, planHasFeature } = require("../config/plans");
 const {
   loadBusinessSubscription,
@@ -24,7 +22,6 @@ const MAX_FAILURES_IN_A_ROW = 3;
 const DEFAULT_SETTINGS = {
   is_enabled: false,
   email_enabled: true,
-  whatsapp_enabled: false,
   days_before: 3,
   on_due_date: true,
   days_after: 7,
@@ -37,16 +34,7 @@ const SHOP_LEVEL_CODES = new Set([
   "EMAIL_SUBSCRIPTION_INACTIVE",
   "REMINDER_EMAIL_LIMIT_REACHED",
   "TRIAL_EMAIL_LIMIT_REACHED",
-  "TRIAL_WHATSAPP_LIMIT_REACHED",
-  "WHATSAPP_UPGRADE_REQUIRED",
   "AUTOMATIC_REMINDERS_UPGRADE_REQUIRED",
-  "WHATSAPP_NOT_CONNECTED",
-  "WHATSAPP_TOKEN_EXPIRED",
-  "WHATSAPP_CONNECTION_INCOMPLETE",
-  "WHATSAPP_SETUP_NOT_READY",
-  "WHATSAPP_TEMPLATE_NOT_READY",
-  "WHATSAPP_TEMPLATE_CHANGED",
-  "WHATSAPP_TEMPLATE_CHECK_FAILED",
 ]);
 
 function isMissingMigration(error) {
@@ -117,7 +105,6 @@ function toSettings(row) {
   return {
     is_enabled: Number(row.is_enabled) === 1,
     email_enabled: Number(row.email_enabled) === 1,
-    whatsapp_enabled: Number(row.whatsapp_enabled) === 1,
     days_before: row.days_before === null ? null : Number(row.days_before),
     on_due_date: Number(row.on_due_date) === 1,
     days_after: row.days_after === null ? null : Number(row.days_after),
@@ -147,12 +134,7 @@ async function getAutomaticSettings(businessId) {
 }
 
 function validateSettings(input) {
-  const flags = [
-    "is_enabled",
-    "email_enabled",
-    "whatsapp_enabled",
-    "on_due_date",
-  ];
+  const flags = ["is_enabled", "email_enabled", "on_due_date"];
 
   if (flags.some((name) => typeof input?.[name] !== "boolean")) {
     throw settingsError(400, "INVALID_SETTINGS", "Invalid reminder settings.");
@@ -176,11 +158,11 @@ function validateSettings(input) {
     }
   }
 
-  if (input.is_enabled && !input.email_enabled && !input.whatsapp_enabled) {
+  if (input.is_enabled && !input.email_enabled) {
     throw settingsError(
       400,
       "CHANNEL_REQUIRED",
-      "Choose email, WhatsApp or both.",
+      "Choose email to send automatic reminders.",
     );
   }
 
@@ -212,7 +194,7 @@ async function requireAutomaticReminderPlan(businessId, input) {
     );
   }
 
-  // Trials can try every channel, within the trial limits.
+  // Trials can use automatic email reminders within the trial limits.
   if (plan.status === "TRIALING") return;
 
   if (!planHasFeature(plan, PLAN_FEATURES.AUTOMATIC_REMINDERS)) {
@@ -223,16 +205,6 @@ async function requireAutomaticReminderPlan(businessId, input) {
     );
   }
 
-  if (
-    input.whatsapp_enabled &&
-    !planHasFeature(plan, PLAN_FEATURES.WHATSAPP)
-  ) {
-    throw settingsError(
-      403,
-      "WHATSAPP_UPGRADE_REQUIRED",
-      "Your plan doesn't include WhatsApp reminders. Upgrade, or choose email only.",
-    );
-  }
 }
 
 async function saveAutomaticSettings({ businessId, userId, input }) {
@@ -242,13 +214,12 @@ async function saveAutomaticSettings({ businessId, userId, input }) {
   try {
     await pool.execute(
       `INSERT INTO automatic_reminder_settings
-         (business_id, is_enabled, email_enabled, whatsapp_enabled,
+         (business_id, is_enabled, email_enabled,
           days_before, on_due_date, days_after, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
          is_enabled = VALUES(is_enabled),
          email_enabled = VALUES(email_enabled),
-         whatsapp_enabled = VALUES(whatsapp_enabled),
          days_before = VALUES(days_before),
          on_due_date = VALUES(on_due_date),
          days_after = VALUES(days_after),
@@ -257,7 +228,6 @@ async function saveAutomaticSettings({ businessId, userId, input }) {
         businessId,
         input.is_enabled ? 1 : 0,
         input.email_enabled ? 1 : 0,
-        input.whatsapp_enabled ? 1 : 0,
         input.days_before,
         input.on_due_date ? 1 : 0,
         input.days_after,
@@ -312,11 +282,6 @@ async function setCustomerOptOut({ businessId, customerId, userId, optedOut }) {
 
 // Find invoices to try. The sender checks everything again before sending.
 async function findInvoices({ businessId, channel, stage }) {
-  const channelRule =
-    channel === "EMAIL"
-      ? "c.email IS NOT NULL AND c.email <> ''"
-      : "c.whatsapp_consent = 1 AND c.phone IS NOT NULL AND c.phone <> ''";
-
   const [rows] = await pool.execute(
     `SELECT i.id
        FROM invoices i
@@ -329,7 +294,8 @@ async function findInvoices({ businessId, channel, stage }) {
         AND i.status IN ('UNPAID', 'PARTIAL')
         AND i.created_at <=
             CURRENT_TIMESTAMP - INTERVAL ${MIN_INVOICE_AGE_HOURS} HOUR
-        AND ${channelRule}
+        AND c.email IS NOT NULL
+        AND c.email <> ''
         AND NOT EXISTS (
           SELECT 1
             FROM automatic_reminder_opt_outs o
@@ -361,8 +327,8 @@ async function findInvoices({ businessId, channel, stage }) {
 /**
  * Send the automatic reminders that are due now.
  *
- * `senders` has an EMAIL and a WHATSAPP function. Each returns
- * { status, body }, and must pass `schedule` to startReminder.
+ * The EMAIL sender returns { status, body } and must pass `schedule` to
+ * startReminder.
  */
 async function sendDueReminders({ senders, now = () => new Date() }) {
   const summary = { sent: 0, notSent: 0 };
@@ -374,10 +340,10 @@ async function sendDueReminders({ senders, now = () => new Date() }) {
   const [features] = await pool.execute(
     `SELECT feature_key
        FROM platform_feature_controls
-      WHERE is_enabled = 1 AND feature_key IN ('EMAIL', 'WHATSAPP')`,
+      WHERE is_enabled = 1 AND feature_key = 'EMAIL'`,
   );
   const available = new Set(
-    features.map((row) => row.feature_key).filter(isFeatureReleased),
+    features.map((row) => row.feature_key),
   );
 
   const [shops] = await pool.execute(
@@ -390,19 +356,13 @@ async function sendDueReminders({ senders, now = () => new Date() }) {
       ORDER BY s.business_id`,
   );
 
-  const failures = { EMAIL: 0, WHATSAPP: 0 };
+  const failures = { EMAIL: 0 };
 
   for (const shop of shops) {
     const settings = toSettings(shop);
-    const channels = [
-      settings.email_enabled && "EMAIL",
-      settings.whatsapp_enabled && "WHATSAPP",
-    ].filter(
-      (channel) =>
-        channel &&
-        (available.has(channel) ||
-          (channel === "WHATSAPP" && isWhatsAppTestShop(shop.business_id))),
-    );
+    const channels = settings.email_enabled && available.has("EMAIL")
+      ? ["EMAIL"]
+      : [];
 
     for (const channel of channels) {
       let remaining = MAX_PER_SHOP_CHANNEL;

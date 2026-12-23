@@ -6,7 +6,7 @@ const {
   requireAdminPermission,
 } = require("../middleware/platformAdminAuthMiddleware");
 const { writeAdminAuditLog } = require("../utils/adminAuditLog");
-const { FEATURE_CODES } = require("../config/plans");
+const { FEATURE_CODES, getVisibleFeatures } = require("../config/plans");
 const {
   LIMITS,
   LIMIT_KEYS,
@@ -154,14 +154,6 @@ function serializePlan({ limits_json, feature_codes_json, ...row }) {
     ...row,
     limits_json,
   });
-  let features = [];
-
-  try {
-    features = row.features_json ? JSON.parse(row.features_json) : [];
-  } catch {
-    features = [];
-  }
-
   return {
     ...row,
     monthly_price: Number(row.monthly_price),
@@ -172,10 +164,12 @@ function serializePlan({ limits_json, feature_codes_json, ...row }) {
         : Number(row.monthly_invoice_limit),
     is_active: Boolean(Number(row.is_active)),
     display_order: Number(row.display_order),
-    features,
+    features: getVisibleFeatures(row.features_json),
     limits,
     // null means that access still uses the feature names.
-    feature_codes: readCodes(feature_codes_json),
+    feature_codes: readCodes(feature_codes_json)?.filter((code) =>
+      FEATURE_CODES.includes(code),
+    ) ?? null,
   };
 }
 
@@ -320,7 +314,10 @@ router.get("/trial", requireAdminPermission("plans.read"), async (req, res) => {
       trial: rows.length
         ? {
             limits: readLimits(rows[0].limits_json, DEFAULT_TRIAL_LIMITS),
-            feature_codes: readCodes(rows[0].feature_codes_json) || [],
+            feature_codes:
+              readCodes(rows[0].feature_codes_json)?.filter((code) =>
+                FEATURE_CODES.includes(code),
+              ) || [],
             updated_at: rows[0].updated_at,
           }
         : null,

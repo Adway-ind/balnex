@@ -40,24 +40,6 @@ function getRazorpay() {
   };
 }
 
-// Used only for plan lists. If the switch can't be checked, hide WhatsApp
-// rather than advertise something that may be off.
-async function isWhatsAppOn() {
-  try {
-    const [rows] = await pool.execute(
-      `SELECT is_enabled
-         FROM platform_feature_controls
-        WHERE feature_key = 'WHATSAPP'
-        LIMIT 1`,
-    );
-
-    return Number(rows[0]?.is_enabled) === 1;
-  } catch (error) {
-    console.error("WhatsApp status check failed:", error.message);
-    return false;
-  }
-}
-
 // Only show limits that are on. null means they aren't, so there's nothing to
 // show except the invoice limit.
 const getShownLimits = (plan) =>
@@ -92,7 +74,6 @@ function safeStringEqual(a, b) {
 // GET /api/subscriptions/plans
 router.get("/plans", requireAuth, async (req, res) => {
   try {
-    const showWhatsApp = await isWhatsAppOn();
     const [rows] = await pool.execute(
       `SELECT
          id,
@@ -128,7 +109,7 @@ router.get("/plans", requireAuth, async (req, res) => {
           ? null
           : Number(plan.monthly_invoice_limit),
       display_order: Number(plan.display_order),
-      features: getVisibleFeatures(plan.features_json, { showWhatsApp }),
+      features: getVisibleFeatures(plan.features_json),
       offer: planOffer(offers, plan),
       };
     });
@@ -147,7 +128,6 @@ router.get("/plans", requireAuth, async (req, res) => {
 // GET /api/subscriptions/current
 router.get("/current", requireAuth, async (req, res) => {
   try {
-    const showWhatsApp = await isWhatsAppOn();
     const plan = await loadPlan(pool, req.user.businessId);
     const [rows] = await pool.execute(
       `SELECT
@@ -189,7 +169,7 @@ router.get("/current", requireAuth, async (req, res) => {
             rows[0].monthly_invoice_limit == null
               ? null
               : Number(rows[0].monthly_invoice_limit),
-          features: plan ? getShopFeatures(plan, { showWhatsApp }) : [],
+          features: plan ? getShopFeatures(plan) : [],
           // Use these to check access. The features above are only for show.
           access: plan ? getFeatureCodes(plan) : [],
         }
@@ -417,7 +397,6 @@ router.post("/checkout", requireAuth, async (req, res) => {
 // Public endpoint: only active plan information is exposed.
 router.get("/public-plans", async (req, res) => {
   try {
-    const showWhatsApp = await isWhatsAppOn();
     const [rows] = await pool.execute(
       `SELECT
         id,
@@ -451,7 +430,7 @@ router.get("/public-plans", async (req, res) => {
         plan.monthly_invoice_limit == null
           ? null
           : Number(plan.monthly_invoice_limit),
-      features: getVisibleFeatures(plan.features_json, { showWhatsApp }),
+      features: getVisibleFeatures(plan.features_json),
       limits: getShownLimits(plan),
       display_order: Number(plan.display_order),
       offer: planOffer(offers, plan),

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import GoogleAccount from "../components/GoogleAccount";
 
 import {
@@ -25,13 +26,11 @@ import {
   RefreshCw,
   Percent,
   ArrowUpRight,
-  MessageCircle,
   FileUp,
 } from "lucide-react";
 
 import api from "../services/api";
 import { refreshShop } from "../lib/shopBrand";
-import WhatsAppSetup from "../components/WhatsAppSetup";
 import TallyImport from "../components/TallyImport";
 
 const sections = [
@@ -78,16 +77,6 @@ const sections = [
     label: "Payments",
     subtitle: "Bank & UPI details",
     icon: Receipt,
-  },
-
-  {
-    id: "whatsapp",
-
-    label: "WhatsApp Integration",
-
-    subtitle: "Connect your business number",
-
-    icon: MessageCircle,
   },
 
   {
@@ -139,8 +128,6 @@ const initialSettings = {
   default_tax_rate: 0,
 
   notify_email: true,
-
-  notify_whatsapp: true,
 
   payment_reminders: true,
 };
@@ -237,7 +224,13 @@ function Toggle({ label, description, checked, onChange }) {
 }
 
 export default function Settings() {
-  const [active, setActive] = useState("business");
+  const [searchParams] = useSearchParams();
+  const requestedSection = searchParams.get("section");
+  const [active, setActive] = useState(() =>
+    sections.some((section) => section.id === requestedSection)
+      ? requestedSection
+      : "business",
+  );
 
   const [settings, setSettings] = useState(initialSettings);
 
@@ -316,9 +309,6 @@ export default function Settings() {
 
   const [notifications, setNotifications] = useState({
     notify_email: true,
-
-    notify_whatsapp: true,
-
     payment_reminders: true,
   });
 
@@ -407,11 +397,6 @@ export default function Settings() {
           data.notify_email === true ||
           data.notify_email === 1 ||
           data.notify_email === "1",
-
-        notify_whatsapp:
-          data.notify_whatsapp === true ||
-          data.notify_whatsapp === 1 ||
-          data.notify_whatsapp === "1",
 
         payment_reminders:
           data.payment_reminders === true ||
@@ -1402,15 +1387,6 @@ export default function Settings() {
               </Panel>
             )}
 
-            {active === "whatsapp" && (
-              <Panel
-                title="WhatsApp Business connection"
-                description="Connect your own WhatsApp Business number to send payment reminders."
-              >
-                <WhatsAppSetup />
-              </Panel>
-            )}
-
             {active === "notifications" && (
               <Panel
                 title="Notification preferences"
@@ -1423,15 +1399,6 @@ export default function Settings() {
                     checked={notifications.notify_email}
                     onChange={(value) =>
                       update(setNotifications, "notify_email", value)
-                    }
-                  />
-
-                  <Toggle
-                    label="WhatsApp notifications"
-                    description="Enable WhatsApp notifications where supported."
-                    checked={notifications.notify_whatsapp}
-                    onChange={(value) =>
-                      update(setNotifications, "notify_whatsapp", value)
                     }
                   />
 

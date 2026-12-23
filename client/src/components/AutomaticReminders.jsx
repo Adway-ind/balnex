@@ -104,7 +104,7 @@ export default function AutomaticReminders({ customers }) {
       form.is_enabled &&
       !savedEnabled &&
       !window.confirm(
-        "Turn on automatic reminders? Balnex will send real messages to your customers on the days you chose.",
+        "Turn on automatic email reminders? Balnex will email your customers on the days you chose.",
       )
     ) {
       return;
@@ -168,9 +168,9 @@ export default function AutomaticReminders({ customers }) {
               Automatic Reminders
             </h2>
             <p className="text-xs text-slate-500">
-              Sent between 10 a.m. and 6 p.m. India time, for unpaid invoices
-              only. Included with plans above Basic. During a trial, they use
-              your trial reminders.
+              Emails sent between 10 a.m. and 6 p.m. India time, for unpaid
+              invoices only. Included with plans above Basic. During a trial,
+              they use your trial email reminders.
             </p>
           </div>
         </div>
@@ -218,11 +218,6 @@ export default function AutomaticReminders({ customers }) {
                   label="Email"
                   checked={form.email_enabled}
                   onChange={update("email_enabled")}
-                />
-                <Check
-                  label="WhatsApp (needs customer consent)"
-                  checked={form.whatsapp_enabled}
-                  onChange={update("whatsapp_enabled")}
                 />
               </fieldset>
 

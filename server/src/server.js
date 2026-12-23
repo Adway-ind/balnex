@@ -13,10 +13,6 @@ const {
 } = require("./jobs/subscriptionExpiryJob");
 
 const {
-  startSarvamWebhookRecoveryJob,
-} = require("./jobs/sarvamWebhookRecoveryJob");
-
-const {
   startAutomaticReminderJob,
 } = require("./jobs/automaticReminderJob");
 
@@ -34,10 +30,6 @@ async function startServer() {
     console.log("DB connected successfully");
 
     startSubscriptionExpiryJob();
-
-    if (process.env.DISABLE_SARVAM_RECOVERY !== "true") {
-      startSarvamWebhookRecoveryJob();
-    }
 
     // Set this on test servers that use a copy of real customer data.
     if (process.env.DISABLE_AUTOMATIC_REMINDERS !== "true") {
