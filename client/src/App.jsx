@@ -49,6 +49,7 @@ function RequireAuth({ children }) {
         state={{ from: `${location.pathname}${location.search}` }}
       />
     );
+  }
 
   return children;
 }
