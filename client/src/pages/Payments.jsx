@@ -358,6 +358,7 @@ function printSplitReceipt(parts, businessSettings, allPayments, owedNow) {
 export default function Payments({
   embedded = false,
   initialCustomerId = null,
+  initialInvoiceId = null,
   onClose,
   onPaymentRecorded,
 }) {
@@ -463,10 +464,12 @@ export default function Payments({
     () =>
       outstandingInvoices.filter(
         (invoice) =>
-          initialCustomerId == null ||
-          String(invoice.customer_id) === String(initialCustomerId),
+          (initialCustomerId == null ||
+            String(invoice.customer_id) === String(initialCustomerId)) &&
+          (initialInvoiceId == null ||
+            String(invoice.id) === String(initialInvoiceId)),
       ),
-    [outstandingInvoices, initialCustomerId],
+    [outstandingInvoices, initialCustomerId, initialInvoiceId],
   );
 
   useEffect(() => {
@@ -487,9 +490,11 @@ export default function Payments({
         emptyForm({
           // Choose an invoice only when the customer is already known.
           invoice_id:
-            initialCustomerId != null && companyOutstandingInvoices.length
-              ? String(companyOutstandingInvoices[0].id)
-              : "",
+            initialInvoiceId != null && companyOutstandingInvoices.length
+              ? String(initialInvoiceId)
+              : initialCustomerId != null && companyOutstandingInvoices.length
+                ? String(companyOutstandingInvoices[0].id)
+                : "",
           customer_id:
             initialCustomerId != null ? String(initialCustomerId) : "",
         }),
@@ -498,7 +503,9 @@ export default function Payments({
         pageError ||
           (companyOutstandingInvoices.length
             ? ""
-            : "There are no unpaid invoices to collect."),
+            : initialInvoiceId != null
+              ? "This invoice has no outstanding balance to collect."
+              : "There are no unpaid invoices to collect."),
       );
     }
 
@@ -510,6 +517,7 @@ export default function Payments({
     embeddedInitialized,
     companyOutstandingInvoices,
     initialCustomerId,
+    initialInvoiceId,
     pageError,
   ]);
 
@@ -634,6 +642,11 @@ export default function Payments({
     [selectedCustomer, form.amount, form.order],
   );
   const isSplit = form.mode === "split";
+  const pendingForDifferentInvoice =
+    initialInvoiceId != null &&
+    pending &&
+    (pending.form.mode !== "one" ||
+      String(pending.form.invoice_id) !== String(initialInvoiceId));
 
   // Money above what's owed can wait for the customer's next bill. Their
   // other unpaid bills come first.
@@ -1174,7 +1187,7 @@ export default function Payments({
       {/* Payment Entry Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/40 p-4 backdrop-blur-xs"
+          className={`fixed inset-0 ${embedded ? "z-[80]" : "z-50"} flex items-center justify-center overflow-y-auto bg-slate-900/40 p-4 backdrop-blur-xs`}
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) closeModal();
           }}
@@ -1217,11 +1230,12 @@ export default function Payments({
                 >
                   <p className="font-semibold">
                     Check this {formatMoney(pending.form.amount)} payment
+                    {pendingForDifferentInvoice ? " from another invoice" : ""}
                   </p>
                   <p className="mt-1">
-                    We couldn&apos;t confirm whether it was recorded. Select
-                    Check payment to confirm it. It won&apos;t be recorded
-                    twice.
+                    {pendingForDifferentInvoice
+                      ? "This previous payment is not for the invoice you are viewing. Check payment to confirm its status before collecting for this invoice."
+                      : "We couldn&apos;t confirm whether it was recorded. Select Check payment to confirm it. It won&apos;t be recorded twice."}
                   </p>
                 </div>
               )}
@@ -1230,38 +1244,40 @@ export default function Payments({
                 disabled={Boolean(pending)}
                 className="m-0 min-w-0 space-y-4 border-0 p-0 disabled:opacity-70"
               >
-              <div
-                role="radiogroup"
-                aria-label="What is this payment for?"
-                className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
-              >
-                {[
-                  ["one", "One invoice"],
-                  ["split", "Several invoices of a customer"],
-                ].map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    role="radio"
-                    aria-checked={form.mode === value}
-                    onClick={() => {
-                      setForm((current) => ({
-                        ...current,
-                        mode: value,
-                        amount: "",
-                      }));
-                      setFormError("");
-                    }}
-                    className={`min-h-9 rounded-lg px-2 text-xs font-semibold transition ${
-                      form.mode === value
-                        ? "bg-white text-indigo-700 shadow-sm"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              {initialInvoiceId == null && (
+                <div
+                  role="radiogroup"
+                  aria-label="What is this payment for?"
+                  className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
+                >
+                  {[
+                    ["one", "One invoice"],
+                    ["split", "Several invoices of a customer"],
+                  ].map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={form.mode === value}
+                      onClick={() => {
+                        setForm((current) => ({
+                          ...current,
+                          mode: value,
+                          amount: "",
+                        }));
+                        setFormError("");
+                      }}
+                      className={`min-h-9 rounded-lg px-2 text-xs font-semibold transition ${
+                        form.mode === value
+                          ? "bg-white text-indigo-700 shadow-sm"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {isSplit ? (
                 <div>
@@ -1346,6 +1362,7 @@ export default function Payments({
                       aria-controls="payment-invoice-options"
                       aria-autocomplete="list"
                       autoComplete="off"
+                      disabled={initialInvoiceId != null}
                       value={
                         invoiceDropdownOpen
                           ? invoiceSearch
@@ -1574,21 +1591,27 @@ export default function Payments({
                       also owes {formatMoney(otherDuesPaise / 100)} on other
                       invoices, so pay those first.
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFormError("");
-                        setForm((current) => ({
-                          ...current,
-                          mode: "split",
-                          customer_id: String(selectedInvoice.customer_id),
-                          invoice_id: "",
-                        }));
-                      }}
-                      className="mt-2 font-bold underline"
-                    >
-                      Pay several invoices
-                    </button>
+                    {initialInvoiceId == null ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormError("");
+                          setForm((current) => ({
+                            ...current,
+                            mode: "split",
+                            customer_id: String(selectedInvoice.customer_id),
+                            invoice_id: "",
+                          }));
+                        }}
+                        className="mt-2 font-bold underline"
+                      >
+                        Pay several invoices
+                      </button>
+                    ) : (
+                      <p className="mt-2">
+                        To pay several invoices at once, use the Payments page.
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-violet-200 bg-violet-50 p-3.5 text-xs text-violet-950">

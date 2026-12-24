@@ -7,6 +7,7 @@ import PendingSave from "../components/PendingSave";
 import InvoicePlaces from "../components/InvoicePlaces";
 import SendOptions from "../components/SendOptions";
 import TallyBalanceLines from "../components/TallyBalanceLines";
+import Payments from "./Payments";
 import { getDateRange, isInRange } from "../lib/dateFilter";
 import { getInvoiceTypes } from "../lib/invoice";
 import { usePaged } from "../lib/usePaged";
@@ -204,6 +205,7 @@ export default function Invoices({
   });
 
   const [selectedInvoice, setSelectedInvoice] = useState(null);
+  const [collectPaymentOpen, setCollectPaymentOpen] = useState(false);
   // The invoice to send or share, and how.
   const [sending, setSending] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -1214,6 +1216,18 @@ export default function Invoices({
                     </button>
                     {String(selectedInvoice.status || "").toUpperCase() !==
                       "CANCELLED" &&
+                      Number(selectedInvoice.outstanding_balance) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setCollectPaymentOpen(true)}
+                          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                        >
+                          <Wallet size={15} />
+                          Collect Payment
+                        </button>
+                      )}
+                    {String(selectedInvoice.status || "").toUpperCase() !==
+                      "CANCELLED" &&
                       Number(selectedInvoice.total_paid || 0) -
                         Number(selectedInvoice.advance_paid || 0) ===
                         0 && (
@@ -1243,6 +1257,21 @@ export default function Invoices({
             </div>
           </section>
         </div>
+      )}
+
+      {collectPaymentOpen && selectedInvoice && (
+        <Payments
+          embedded
+          initialInvoiceId={selectedInvoice.id}
+          onClose={() => setCollectPaymentOpen(false)}
+          onPaymentRecorded={async () => {
+            setCollectPaymentOpen(false);
+            await Promise.all([
+              load(true),
+              viewInvoiceDetails(selectedInvoice),
+            ]);
+          }}
+        />
       )}
 
       {sending && (
