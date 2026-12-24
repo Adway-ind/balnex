@@ -177,57 +177,28 @@ test("the Razorpay webhook requires a valid signature", async (t) => {
   assert.equal(state.activations, 1);
 });
 
-test("AI calls stay off unless released; other channels are unaffected", async (t) => {
-  const previous = process.env.AI_CALLS_ENABLED;
-  t.after(() => {
-    if (previous === undefined) delete process.env.AI_CALLS_ENABLED;
-    else process.env.AI_CALLS_ENABLED = previous;
-  });
-
+test("only EMAIL is an active platform feature", async () => {
   const requireFeature = proxyquire(
     "../src/middleware/requirePlatformFeature",
     {
-      "../config/db": { execute: async () => [[{ is_enabled: 1 }]] },
-      "../config/product": require("../src/config/product"),
+      "../config/db": {
+        execute: async () => [[{ is_enabled: 1 }]],
+      },
     },
   );
 
-  const allowed = async (key) => {
-    let passed = false;
-    const res = { status: () => res, json: () => res };
-    await requireFeature(key)({}, res, () => {
-      passed = true;
-    });
-    return passed;
-  };
+  assert.throws(() => requireFeature("AI_CALLS"), /Invalid platform feature/);
 
-  delete process.env.AI_CALLS_ENABLED;
-  assert.equal(await allowed("AI_CALLS"), false);
-  assert.equal(await allowed("WHATSAPP"), true);
-  assert.equal(await allowed("EMAIL"), true);
+  assert.throws(() => requireFeature("WHATSAPP"), /Invalid platform feature/);
 
-  process.env.AI_CALLS_ENABLED = "true";
-  assert.equal(await allowed("AI_CALLS"), true);
-});
+  let passed = false;
+  const res = { status: () => res, json: () => res };
 
-test("AI calls are refused for cancelled invoices", async () => {
-  let rolledBack = false;
-  const connection = {
-    beginTransaction: async () => {},
-    rollback: async () => {
-      rolledBack = true;
-    },
-    release: () => {},
-    execute: async () => [[{ id: 1, customer_id: 2, status: "CANCELLED" }]],
-  };
-  const { reserveAiCall } = proxyquire("../src/services/aiUsageService", {
-    "../config/db": { getConnection: async () => connection },
+  await requireFeature("EMAIL")({}, res, () => {
+    passed = true;
   });
 
-  await assert.rejects(reserveAiCall({ businessId: 7, invoiceId: 1 }), {
-    code: "INVOICE_CANCELLED",
-  });
-  assert.equal(rolledBack, true);
+  assert.equal(passed, true);
 });
 
 test("the trial lasts seven days", () => {

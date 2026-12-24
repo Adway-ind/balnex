@@ -101,6 +101,7 @@ const emptyForm = (overrides = {}) => ({
   customer_id: "",
   order: "newest",
   amount: "",
+  payment_date: indiaToday(),
   payment_method: "UPI",
   notes: "",
   // Keep money above the balance for the customer's next bill.
@@ -475,7 +476,12 @@ export default function Payments({
     setPending(saved);
 
     if (saved) {
-      setForm(emptyForm(saved.form));
+      setForm(
+        emptyForm({
+          ...saved.form,
+          payment_date: saved.form.payment_date || saved.paymentDate,
+        }),
+      );
     } else {
       setForm(
         emptyForm({
@@ -655,7 +661,16 @@ export default function Payments({
     const saved = readPending();
 
     setPending(saved);
-    setForm(emptyForm(saved ? saved.form : {}));
+    setForm(
+      emptyForm(
+        saved
+          ? {
+              ...saved.form,
+              payment_date: saved.form.payment_date || saved.paymentDate,
+            }
+          : {},
+      ),
+    );
     setFormError("");
     setModalOpen(true);
     setInvoiceSearch("");
@@ -680,6 +695,14 @@ export default function Payments({
 
     if (isSplit && !selectedCustomer) return "Choose a customer.";
     if (!isSplit && !selectedInvoice) return "Choose an invoice.";
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(form.payment_date) ||
+      Number.isNaN(Date.parse(`${form.payment_date}T00:00:00Z`)) ||
+      new Date(`${form.payment_date}T00:00:00Z`).toISOString().slice(0, 10) !==
+        form.payment_date
+    ) {
+      return "Choose a valid payment date.";
+    }
 
     if (!/^\d+(\.\d{1,2})?$/.test(form.amount) || amount <= 0) {
       return "Enter an amount above zero, with up to 2 decimal places.";
@@ -723,7 +746,12 @@ export default function Payments({
     // Another form has an unconfirmed payment, so that one must be checked first.
     if (attempt && attempt.key !== pending?.key) {
       setPending(attempt);
-      setForm(attempt.form);
+      setForm(
+        emptyForm({
+          ...attempt.form,
+          payment_date: attempt.form.payment_date || attempt.paymentDate,
+        }),
+      );
       return;
     }
 
@@ -744,7 +772,7 @@ export default function Payments({
 
       attempt = {
         key: globalThis.crypto.randomUUID(),
-        paymentDate: indiaToday(),
+        paymentDate: form.payment_date,
         form: isSplit
           ? {
               mode: "split",
@@ -1514,6 +1542,27 @@ export default function Payments({
                     className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-9 pr-4 text-xs font-bold text-slate-900 outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="payment-date"
+                  className="mb-1 block text-xs font-bold text-slate-700"
+                >
+                  Payment date
+                </label>
+                <input
+                  id="payment-date"
+                  name="payment_date"
+                  type="date"
+                  value={form.payment_date}
+                  onChange={(event) => {
+                    updateForm(event);
+                    setFormError("");
+                  }}
+                  required
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-800 outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50"
+                />
               </div>
 
               {extraPaise > 0 &&
